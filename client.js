@@ -134,6 +134,7 @@ window.__ModuleLoader__.load({
       'kind.command': '照料',
       'kind.error': '出错',
       'kind.auto-diary': '自动记录',
+      'kind.read-chats': '看过聊天',
       'duration.soon': '马上',
       'duration.seconds': '{n} 秒',
       'duration.minutes': '{n} 分钟',
@@ -266,6 +267,7 @@ window.__ModuleLoader__.load({
       'kind.command': 'Care',
       'kind.error': 'Error',
       'kind.auto-diary': 'Auto note',
+      'kind.read-chats': 'Chat peek',
       'duration.soon': 'any moment',
       'duration.seconds': '{n}s',
       'duration.minutes': '{n} min',
@@ -668,7 +670,7 @@ window.__ModuleLoader__.load({
         box-sizing: content-box;
         content: '';
       }
-      .fish-ui-event[data-kind='diary']::before, .fish-ui-event[data-kind='message']::before, .fish-ui-event[data-kind='sleep']::before { background: var(--dsw-alias-brand-primary); }
+      .fish-ui-event[data-kind='diary']::before, .fish-ui-event[data-kind='message']::before, .fish-ui-event[data-kind='sleep']::before, .fish-ui-event[data-kind='read-chats']::before { background: var(--dsw-alias-brand-primary); }
       .fish-ui-event[data-kind='wake']::before, .fish-ui-event[data-kind='chat']::before { background: var(--dsw-alias-state-success-primary); }
       .fish-ui-event[data-kind='alarm']::before, .fish-ui-event[data-kind='interrupted']::before { background: var(--dsw-alias-state-warn-primary); }
       .fish-ui-event[data-kind='error']::before, .fish-ui-event[data-kind='message-failed']::before { background: var(--dsw-alias-state-error-primary); }

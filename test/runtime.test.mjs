@@ -7,9 +7,10 @@ import { FishRuntime } from '../index.js'
 import { getZonedParts } from '../lib/time.js'
 
 const TZ = 'Asia/Shanghai'
-const SAFE_INHERITED = ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'skill', 'cua_run_code']
+const SAFE_INHERITED = ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'skill']
 const ALL_INHERITED = [
   ...SAFE_INHERITED,
+  'cua_run_code',
   'terminal_open', 'terminal_send', 'qqbot_send_file', 'doubao_paint',
   'timeline_tree', 'write', 'edit', 'apply_patch', 'bash', 'plugin_manager',
 ]
@@ -101,7 +102,7 @@ async function waitFor(predicate, { timeout = 3000, interval = 10 } = {}) {
   }
 }
 
-async function makeHarness({ scenario, prefs = null, initialAgents = [], inherited = ALL_INHERITED } = {}) {
+async function makeHarness({ scenario, prefs = null, initialAgents = [], inherited = ALL_INHERITED, sessionQuery = undefined, config = {}, bossActivity = null } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-runtime-'))
   await fs.mkdir(path.join(dir, 'workspace'), { recursive: true })
   const prefsPath = path.join(dir, 'qq-prefs.json')
@@ -143,6 +144,8 @@ async function makeHarness({ scenario, prefs = null, initialAgents = [], inherit
           return { register(definition) { registeredCommands.push(definition); return () => {} } }
         case 'sessionPersistence':
           return { stat: async (id) => ({ header: { id, agentPreset: id === 'session-qq' ? 'standard' : 'super-sleepy-fish' } }) }
+        case 'sessionQuery':
+          return sessionQuery
         default:
           return undefined
       }
@@ -200,9 +203,12 @@ async function makeHarness({ scenario, prefs = null, initialAgents = [], inherit
     photoRoots: [dir],
     qqbotPrefsPath: prefsPath,
     bossOpenId: '',
+    respectBossFocus: false,
     maxActivityMinutes: 20,
     ...safeFixedWindow(),
+    ...config,
   })
+  if (bossActivity !== null) runtime.bossActivity = bossActivity
   await runtime.start()
   return { ctx, runtime, dir, live, created, resumeCalls, mounted, workspaceAttached, titles, registeredCommands, prefsPath }
 }
@@ -228,11 +234,14 @@ test('runtime wake cycle registers fish tools/prompt, hides risky tools, finishe
     assert.match(agent.records.sections[0].text(), /大肥鱼/u)
     assert.ok(agent.records.tools.has('fish_finish_activity'))
     assert.ok(agent.records.tools.has('fish_notebook_write'))
+    assert.ok(agent.records.tools.has('fish_check_boss_activity'))
+    assert.ok(agent.records.tools.has('fish_headless_watch'))
+    assert.ok(agent.records.tools.has('fish_read_dsh_chats'))
     assert.ok(!agent.records.tools.has('fish_go_to_sleep'))
     const allowFilter = agent.records.restrictions.find((filter) => Array.isArray(filter.allow))
     assert.ok(allowFilter, 'fish agents must get an inherited-tool allowlist')
     assert.deepEqual(allowFilter.allow, SAFE_INHERITED)
-    for (const unsafe of ['terminal_open', 'qqbot_send_file', 'bash', 'write', 'edit', 'apply_patch', 'plugin_manager']) {
+    for (const unsafe of ['cua_run_code', 'terminal_open', 'qqbot_send_file', 'bash', 'write', 'edit', 'apply_patch', 'plugin_manager']) {
       assert.ok(!allowFilter.allow.includes(unsafe), `${unsafe} must not be allowed`)
     }
     assert.equal(agent.records.relayMessages.length, 0)
@@ -497,6 +506,141 @@ test('finishing with a shared message relays through QQ without waking the fish 
     await new Promise((resolve) => setTimeout(resolve, 15))
     assert.equal(h.runtime.life.getStatus().phase, 'sleeping')
     assert.equal(h.runtime.life.state.lastUserMessageAt, null)
+  } finally {
+    await h.runtime.dispose()
+  }
+})
+
+test('fish_check_boss_activity reports a read-only working state and says not to disturb', async () => {
+  const working = {
+    supported: true,
+    observedAt: Date.now(),
+    idleSeconds: 12,
+    foreground: { name: 'DeepSeek Harness', bundleId: 'com.deepseek.dsh', pid: 1 },
+    category: 'working',
+    canMessage: false,
+    canOperateComputer: false,
+    video: null,
+  }
+  let report = ''
+  const activityScenario = async (_agent, message, tools) => {
+    if (!textOf(message).startsWith('【醒来了】')) return
+    const response = await tools.get('fish_check_boss_activity').execute({}, { signal: new AbortController().signal })
+    report = response.text
+    await tools.get('fish_finish_activity').execute({ summary: '老大在忙，我安安静静地待了一会儿。' }, { signal: new AbortController().signal })
+  }
+  const h = await makeHarness({
+    scenario: activityScenario,
+    bossActivity: { observe: async () => working },
+    config: { respectBossFocus: true },
+  })
+  try {
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    assert.match(report, /老大正在用电脑工作/u)
+    assert.match(report, /DeepSeek Harness/u)
+    assert.match(report, /发送消息：不可以/u)
+    assert.match(report, /只读感知/u)
+    assert.match(report, /不要碰电脑/u)
+    assert.match(report, /不要尝试操作电脑/u)
+  } finally {
+    await h.runtime.dispose()
+  }
+})
+
+test('contactBoss blocks proactive messages while boss is working and does not spend quota', async () => {
+  const prefs = { sessionIds: { 'qqbot:123:c2c:BOSS': 'session-qq' } }
+  const working = {
+    supported: true,
+    observedAt: Date.now(),
+    idleSeconds: 8,
+    foreground: { name: 'ChatGPT', bundleId: 'com.openai.codex', pid: 1 },
+    category: 'working',
+    canMessage: false,
+    canOperateComputer: false,
+    video: null,
+  }
+  const h = await makeHarness({ scenario: autoFinish, prefs, config: { respectBossFocus: true } })
+  try {
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    h.runtime.bossActivity = { observe: async () => working }
+    h.runtime.bossActivityCache = null
+    const blocked = await h.runtime.contactBoss('老大，记得喝口水呀。')
+    assert.equal(blocked.ok, false)
+    assert.match(blocked.error, /不要发消息打扰/u)
+    assert.equal(h.runtime.life.state.proactiveCount ?? 0, 0, 'a blocked message must not consume the daily quota')
+
+    h.runtime.bossActivity = {
+      observe: async () => ({
+        ...working,
+        idleSeconds: 400,
+        foreground: { name: 'Music', bundleId: 'com.apple.Music', pid: 2 },
+        category: 'away',
+        canMessage: true,
+      }),
+    }
+    h.runtime.bossActivityCache = null
+    const allowed = await h.runtime.contactBoss('老大，记得喝口水呀。')
+    assert.equal(allowed.ok, true)
+    assert.equal(h.runtime.life.state.proactiveCount, 1)
+  } finally {
+    await h.runtime.dispose()
+  }
+})
+
+test('fish_read_dsh_chats reads boss history once per wake, excludes fish sessions, then makes the fish sleepy', async () => {
+  const now = Date.now()
+  const records = [
+    { header: { id: 'boss-main', cwd: '/work/app', agentPreset: 'standard', isSeeded: false, delegationDepth: 0 } },
+    { header: { id: 'fish-auto', cwd: '/fish/workspace', agentPreset: 'super-sleepy-fish', isSeeded: false, delegationDepth: 0 } },
+    { header: { id: 'child', cwd: '/work/app', agentPreset: 'standard', isSeeded: true, delegationDepth: 0, parentSession: 'boss-main' } },
+  ]
+  const bossEvents = [
+    { seq: 1, type: 'session/title', time: now - 3000, data: { title: '修插件的下午' } },
+    { seq: 2, type: 'user/message', time: now - 2000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我把缓存层的测试修好' }] } },
+    { seq: 3, type: 'assistant/message', time: now - 1900, data: { message: { content: [{ type: 'text', text: '修好了，测试也补上了。' }] } } },
+    { seq: 4, type: 'user/message', time: now - 1000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '晚上吃火锅' }] } },
+  ]
+  const fishEvents = [
+    { seq: 1, type: 'user/message', time: now - 10, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '这是鱼自己的独处会话，不该被看到' }] } },
+  ]
+  const sessionQuery = {
+    listSessions: async () => records,
+    readSession: async (id) => {
+      if (id === 'boss-main') return { session: { id }, events: bossEvents }
+      if (id === 'fish-auto') return { session: { id }, events: fishEvents }
+      throw new Error('unexpected session read')
+    },
+  }
+  let chatText = ''
+  let blockedSearch = ''
+  let secondReadError = ''
+  const chatScenario = async (_agent, message, tools) => {
+    if (!textOf(message).startsWith('【醒来了】')) return
+    const readChats = tools.get('fish_read_dsh_chats')
+    const response = await readChats.execute({ count: 2 }, { signal: new AbortController().signal })
+    chatText = response.text
+    const blocked = await tools.get('fish_bilibili_search').execute({ query: '猫' }, { signal: new AbortController().signal })
+    blockedSearch = blocked.text
+    try {
+      await readChats.execute({ count: 1 }, { signal: new AbortController().signal })
+    } catch (error) {
+      secondReadError = error instanceof Error ? error.message : String(error)
+    }
+    await tools.get('fish_finish_activity').execute({ title: '看完聊天记录就困了', summary: '老大今天很忙，我看完就困了。' }, { signal: new AbortController().signal })
+  }
+  const h = await makeHarness({ scenario: chatScenario, sessionQuery })
+  try {
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    assert.match(chatText, /晚上吃火锅/u)
+    assert.match(chatText, /帮我把缓存层的测试修好/u)
+    assert.match(chatText, /修好了，测试也补上了/u)
+    assert.match(chatText, /1～5 条就会犯困/u)
+    assert.doesNotMatch(chatText, /这是鱼自己的独处会话/u)
+    assert.match(blockedSearch, /困意已经看过来了/u)
+    assert.match(secondReadError, /已经看过老大的 DSH 聊天记录/u)
+    const history = await h.runtime.history.read(50)
+    assert.ok(history.some((entry) => entry.type === 'read-chats' && /看了 2 条就犯困/u.test(entry.detail)))
+    assert.equal(h.runtime.life.state.lastUserMessageAt, null, 'peeking at old messenger logs must not wake the fish as a chat')
   } finally {
     await h.runtime.dispose()
   }

@@ -13,6 +13,9 @@ test('normalizeConfig builds resolved durations and default data paths', () => {
   assert.equal(config.idleSleepDelayMs, 180000)
   assert.equal(config.daytimeNapMinMs, 300000)
   assert.equal(config.daytimeNapMaxMs, 7200000)
+  assert.equal(config.bossAwayThresholdSeconds, 300)
+  assert.equal(config.respectBossFocus, true)
+  assert.equal(config.headlessChromePath, '')
   assert.ok(config.photoRoots.length > 0)
   assert.match(config.qqbotPrefsPath, /\.dsh-qqbot\/model-prefs\.json$/u)
 })
@@ -33,6 +36,9 @@ test('invalid tunables fail with descriptive config errors', () => {
   assert.throws(() => normalizeConfig({ timezone: 'Mars/Olympus' }, {}), /timezone/u)
   assert.throws(() => normalizeConfig({ modelProvider: 'deepseek', model: '' }, {}), /together/u)
   assert.throws(() => normalizeConfig({ photoRoots: '~/Pictures' }, {}), /photoRoots/u)
+  assert.throws(() => normalizeConfig({ bossAwayThresholdSeconds: 10 }, {}), /bossAwayThresholdSeconds/u)
+  assert.throws(() => normalizeConfig({ respectBossFocus: 'yes' }, {}), /respectBossFocus/u)
+  assert.throws(() => normalizeConfig({ headlessChromePath: 42 }, {}), /headlessChromePath/u)
 })
 
 test('model pair, boss open id and photo roots are kept when valid', () => {
@@ -42,11 +48,17 @@ test('model pair, boss open id and photo roots are kept when valid', () => {
     modelProvider: 'deepseek',
     model: 'deepseek-chat',
     bossOpenId: 'OPENID',
+    respectBossFocus: false,
+    bossAwayThresholdSeconds: 120,
+    headlessChromePath: '~/bin/chrome',
     photoRoots: ['~/Pictures/My Photos', '/tmp/other-photos'],
   }, {})
   assert.equal(config.modelProvider, 'deepseek')
   assert.equal(config.model, 'deepseek-chat')
   assert.equal(config.bossOpenId, 'OPENID')
+  assert.equal(config.respectBossFocus, false)
+  assert.equal(config.bossAwayThresholdSeconds, 120)
+  assert.equal(config.headlessChromePath, path.join(os.homedir(), 'bin', 'chrome'))
   assert.equal(config.photoRoots[0], path.join(os.homedir(), 'Pictures', 'My Photos'))
   assert.equal(config.photoRoots[1], '/tmp/other-photos')
 })
