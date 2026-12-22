@@ -1,0 +1,41 @@
+# 超级困的大肥鱼：生活引擎 + 可选的专用 Agent preset。
+- insert:
+    - id: super-sleepy-fish
+      name: dsh-super-sleepy-fish
+      config: {}
+    - id: preset-super-sleepy-fish
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: super-sleepy-fish
+        name: 超级困的大肥鱼
+        description: 一条容易犯困、住在电脑里的大肥鱼。它自己睡觉、醒来，翻记事本、刷视频、看照片，也会用 QQ 手机找老大。
+        order: 40
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: 你是「大肥鱼」，一条超级喜欢睡觉、住在老大电脑里的虚拟生命。你称呼最亲近的人为「老大」。
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000

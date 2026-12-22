@@ -1,0 +1,60 @@
+{
+  "name": "dsh-super-sleepy-fish",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A sleepy virtual fish with its own body clock, shared notebook, autonomous wake sessions, and a QQBot-backed phone.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "virtual-pet",
+    "qqbot"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liumin1128/dsh-super-sleepy-fish.git"
+  },
+  "homepage": "https://github.com/liumin1128/dsh-super-sleepy-fish",
+  "bugs": {
+    "url": "https://github.com/liumin1128/dsh-super-sleepy-fish/issues"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  }
+}
