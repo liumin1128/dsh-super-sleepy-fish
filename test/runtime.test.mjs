@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import os from 'node:os'
 import path from 'node:path'
 import { FishRuntime } from '../index.js'
@@ -102,9 +103,10 @@ async function waitFor(predicate, { timeout = 3000, interval = 10 } = {}) {
   }
 }
 
-async function makeHarness({ scenario, prefs = null, initialAgents = [], inherited = ALL_INHERITED, sessionQuery = undefined, config = {}, bossActivity = null } = {}) {
+async function makeHarness({ scenario, prefs = null, initialAgents = [], inherited = ALL_INHERITED, sessionQuery = undefined, config = {}, bossActivity = null, settings = null } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-runtime-'))
   await fs.mkdir(path.join(dir, 'workspace'), { recursive: true })
+  if (settings !== null) await fs.writeFile(path.join(dir, 'settings.json'), JSON.stringify(settings))
   const prefsPath = path.join(dir, 'qq-prefs.json')
   if (prefs !== null) await fs.writeFile(prefsPath, JSON.stringify(prefs))
   const live = new Map(initialAgents.map((agent) => [agent.id, agent]))
@@ -641,6 +643,146 @@ test('fish_read_dsh_chats reads boss history once per wake, excludes fish sessio
     const history = await h.runtime.history.read(50)
     assert.ok(history.some((entry) => entry.type === 'read-chats' && /看了 2 条就犯困/u.test(entry.detail)))
     assert.equal(h.runtime.life.state.lastUserMessageAt, null, 'peeking at old messenger logs must not wake the fish as a chat')
+  } finally {
+    await h.runtime.dispose()
+  }
+})
+
+function settingsResponse() {
+  return {
+    headers: {},
+    body: '',
+    statusCode: 0,
+    setHeader(key, value) { this.headers[key.toLowerCase()] = value },
+    end(body) { this.body = body },
+  }
+}
+
+function settingsRequest(method, body, contentType) {
+  const request = Readable.from(body === undefined ? [] : [body])
+  request.method = method
+  request.headers = contentType === undefined ? {} : { 'content-type': contentType }
+  return request
+}
+
+test('settings API exposes defaults, saves persona/energy/activities, and rejects invalid requests', async () => {
+  const h = await makeHarness({ scenario: autoFinish })
+  try {
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    const getResponse = settingsResponse()
+    await h.runtime.handleSettingsRequest(settingsRequest('GET'), getResponse)
+    assert.equal(getResponse.statusCode, 200)
+    const initial = JSON.parse(getResponse.body)
+    assert.equal(initial.ok, true)
+    assert.equal(initial.settings.energy, 30)
+    assert.equal(initial.settings.personaPrompt, '')
+    assert.equal(initial.activityIds.length, 6)
+    assert.ok(initial.activityIds.includes('explore'))
+    assert.ok(initial.activityIds.every((id) => initial.settings.activities[id] === true))
+    assert.equal(initial.effects.chatIdleSeconds, 180)
+    assert.equal(initial.energyBase.maxActivityMs, 1200000, 'the harness config sets maxActivityMinutes to 20')
+
+    const postResponse = settingsResponse()
+    await h.runtime.handleSettingsRequest(settingsRequest('POST', JSON.stringify({
+      personaPrompt: '  说话软一点，偶尔加个“呀”。 \n',
+      energy: 77,
+      activities: { 'view-photos': false, 'watch-video': true },
+    }), 'application/json; charset=utf-8'), postResponse)
+    assert.equal(postResponse.statusCode, 200)
+    const saved = JSON.parse(postResponse.body)
+    assert.equal(saved.settings.personaPrompt, '说话软一点，偶尔加个“呀”。')
+    assert.equal(saved.settings.energy, 77)
+    assert.equal(saved.settings.activities['view-photos'], false)
+    assert.equal(saved.settings.activities['watch-video'], true)
+    assert.equal(saved.settings.activities['journal'], true, 'omitted switches stay as they were')
+    assert.equal(h.runtime.currentSettings().energy, 77)
+    assert.equal(h.runtime.isActivityEnabled('view-photos'), false)
+    assert.ok(saved.effects.maxActivityMinutes > 15)
+    const savedFile = JSON.parse(await fs.readFile(path.join(h.dir, 'settings.json'), 'utf8'))
+    assert.equal(savedFile.energy, 77)
+    assert.equal(savedFile.activities['view-photos'], false)
+
+    const badEnergy = settingsResponse()
+    await h.runtime.handleSettingsRequest(settingsRequest('POST', '{"energy":101}', 'application/json'), badEnergy)
+    assert.equal(badEnergy.statusCode, 400)
+    assert.equal(JSON.parse(badEnergy.body).code, 'invalid-energy')
+    assert.equal(h.runtime.currentSettings().energy, 77, 'a rejected save must not change the live settings')
+
+    const wrongType = settingsResponse()
+    await h.runtime.handleSettingsRequest(settingsRequest('POST', '{"energy":10}', 'text/plain'), wrongType)
+    assert.equal(wrongType.statusCode, 415)
+    const badJson = settingsResponse()
+    await h.runtime.handleSettingsRequest(settingsRequest('POST', '{oops', 'application/json'), badJson)
+    assert.equal(badJson.statusCode, 400)
+    assert.equal(JSON.parse(badJson.body).code, 'invalid-json')
+    const badMethod = settingsResponse()
+    await h.runtime.handleSettingsRequest(settingsRequest('DELETE'), badMethod)
+    assert.equal(badMethod.statusCode, 405)
+    assert.equal(badMethod.headers.allow, 'GET, POST')
+  } finally {
+    await h.runtime.dispose()
+  }
+})
+
+test('custom global persona is appended and disabled activities block their tools and prompt entries', async () => {
+  let blockedSearch = ''
+  let allowedPhotos = ''
+  let blockedJournal = ''
+  const scenario = async (_agent, message, tools) => {
+    if (!textOf(message).startsWith('【醒来了】')) return
+    const ctx = { signal: new AbortController().signal }
+    blockedSearch = (await tools.get('fish_bilibili_search').execute({ query: '猫' }, ctx)).text
+    allowedPhotos = (await tools.get('fish_photos_pick').execute({ count: 1 }, ctx)).text
+    blockedJournal = (await tools.get('fish_notebook_write').execute({ section: 'life', text: '这段随想不应该被写进去。', title: '被关掉的随想' }, ctx)).text
+    await tools.get('fish_finish_activity').execute({ summary: '今天关掉了视频和写随想，只安静休息。' }, ctx)
+  }
+  const h = await makeHarness({
+    scenario,
+    settings: {
+      personaPrompt: '你是老大心里最柔软的糖。',
+      energy: 42,
+      activities: {
+        'watch-video': false,
+        'journal': false,
+        'contact-boss': false,
+        'explore': false,
+      },
+    },
+  })
+  try {
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    const prompt = h.created[0].agent.records.sections[0].text()
+    assert.match(prompt, /老大的全局人格设定/u)
+    assert.match(prompt, /你是老大心里最柔软的糖/u)
+    assert.match(prompt, /精力值 42\/100/u)
+    assert.match(prompt, /被老大关掉的活动：看视频、写随想 \/ 补记事本、主动找老大 \/ 分享、其它小探索/u)
+    assert.match(blockedSearch, /关掉了/u)
+    assert.match(blockedSearch, /看视频/u)
+    assert.doesNotMatch(allowedPhotos, /关掉了/u, 'an enabled activity should still be permitted')
+    assert.match(blockedJournal, /关掉了/u)
+    const notebook = await h.runtime.notebook.read()
+    assert.doesNotMatch(notebook, /这段随想不应该被写进去/u)
+    assert.match(notebook, /今天关掉了视频和写随想/u, 'fish_finish_activity still writes its bedtime summary')
+    const allow = h.created[0].agent.records.restrictions.find((filter) => Array.isArray(filter.allow))?.allow
+    assert.deepEqual(allow, ['read_image', 'skill'], 'explore off removes web/file-reading tools from new fish agents')
+    const blockedContact = await h.runtime.contactBoss('提醒一下喝水')
+    assert.equal(blockedContact.ok, false)
+    assert.match(blockedContact.error, /关掉了/u)
+  } finally {
+    await h.runtime.dispose()
+  }
+})
+
+test('runtime at energy 0 sleeps instead of opening an autonomous wake cycle', async () => {
+  const h = await makeHarness({ scenario: autoFinish, settings: { energy: 0 } })
+  try {
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    assert.equal(h.created.length, 0)
+    assert.equal(h.runtime.life.getStatus().energy, 0)
+    const overview = await h.runtime.getOverview()
+    assert.equal(overview.state.energy, 0)
+    assert.equal(overview.state.maxActivityMinutes, 0)
+    assert.equal(overview.state.idleSleepDelayMinutes, 0)
   } finally {
     await h.runtime.dispose()
   }

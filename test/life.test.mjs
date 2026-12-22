@@ -21,9 +21,10 @@ class MemoryStore {
   }
 }
 
-async function harness({ start = '2026-12-22T10:00:00+08:00', config = {}, initialStore = null } = {}) {
+async function harness({ start = '2026-12-22T10:00:00+08:00', config = {}, initialStore = null, energy = 30 } = {}) {
   let now = at(start)
   let chatBusy = false
+  let energyValue = energy
   const cycles = []
   const cancelled = []
   const notebookEntries = []
@@ -56,6 +57,7 @@ async function harness({ start = '2026-12-22T10:00:00+08:00', config = {}, initi
     now: () => now,
     random: () => 0.5,
     getChatBusy: () => chatBusy,
+    getEnergy: () => energyValue,
   })
   await life.init()
 
@@ -80,6 +82,9 @@ async function harness({ start = '2026-12-22T10:00:00+08:00', config = {}, initi
     },
     setChatBusy(value) {
       chatBusy = value
+    },
+    setEnergy(value) {
+      energyValue = value
     },
     async finish(result = { status: 'finished' }) {
       assert.ok(pending, 'there should be a wake cycle waiting for a result')
@@ -319,4 +324,68 @@ test('state persists across a new engine instance', async () => {
   h2.setNow(sleepingWakeAt)
   await h2.life.tick()
   assert.equal(h2.cycles.length, 1)
+})
+
+test('energy 0 suppresses autonomous cycles, blocks manual wake, and resumes when energy returns', async () => {
+  const h = await harness({ energy: 0 })
+  await h.life.tick()
+  assert.equal(h.cycles.length, 0, 'no autonomous cycle should start at zero energy')
+  let status = h.life.getStatus()
+  assert.equal(status.phase, 'sleeping')
+  assert.equal(status.energy, 0)
+  const due = status.wakeAt
+  h.setNow(due)
+  await h.life.tick()
+  status = h.life.getStatus()
+  assert.equal(h.cycles.length, 0)
+  assert.equal(status.phase, 'sleeping')
+  assert.equal(h.life.state.energyDeferred, true)
+  assert.ok(status.wakeAt > h.getNow(), 'a zero-energy due wake is deferred instead of starting a cycle')
+  const manual = await h.life.wakeNow()
+  assert.equal(manual.ok, false)
+  assert.match(manual.error, /精力值是 0/u)
+
+  h.setEnergy(100)
+  const resumed = await h.life.resumeFromEnergyRest()
+  assert.equal(resumed.resumed, true)
+  await h.life.tick()
+  assert.equal(h.cycles.length, 1, 'raising energy after a zero-energy rest wakes the fish')
+  assert.equal(h.life.getStatus().phase, 'awake')
+})
+
+test('energy 0 still lets the fish reply to a chat, then she gets sleepy right away', async () => {
+  const h = await harness({ energy: 0 })
+  await h.life.tick()
+  assert.equal(h.life.getStatus().phase, 'sleeping')
+  await h.life.noteUserMessage(h.getNow())
+  h.setChatBusy(true)
+  await h.life.tick()
+  assert.equal(h.life.getStatus().phase, 'awake')
+  assert.equal(h.life.getStatus().awakeReason, 'chat')
+  h.setChatBusy(false)
+  await h.life.tick()
+  assert.equal(h.life.getStatus().phase, 'sleeping')
+  assert.equal(h.cycles.length, 0, 'answering a chat never starts an autonomous cycle')
+})
+
+test('setting energy to 0 during a wake cycle cancels it as energy-zero', async () => {
+  const h = await harness({ energy: 30 })
+  await h.life.tick()
+  assert.equal(h.cycles.length, 1)
+  h.setEnergy(0)
+  await h.life.tick()
+  assert.deepEqual(h.cancelled, ['energy-zero'])
+  await h.finish({ status: 'cancelled' })
+  assert.equal(h.life.getStatus().phase, 'sleeping')
+})
+
+test('energy 100 lets an autonomous wake run well past the default 15 minute limit', async () => {
+  const h = await harness({ energy: 100 })
+  await h.life.tick()
+  h.advance(20 * MIN)
+  await h.life.tick()
+  assert.equal(h.cancelled.length, 0, '20 minutes is fine at energy 100')
+  h.advance(31 * MIN)
+  await h.life.tick()
+  assert.deepEqual(h.cancelled, ['timeout'], 'the scaled 50 minute limit still exists')
 })

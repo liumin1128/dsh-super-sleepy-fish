@@ -13,7 +13,9 @@ window.__ModuleLoader__.load({
     const NS = 'super-sleepy-fish';
     const PANEL_ID = 'fish-life';
     const ROUTE = '/super-sleepy-fish/api/overview';
+    const SETTINGS_ROUTE = '/super-sleepy-fish/api/settings';
     const POLL_MS = 20_000;
+    const SETTINGS_ACTIVITY_IDS = ['watch-video', 'read-dsh-chats', 'view-photos', 'journal', 'contact-boss', 'explore'];
 
     const ZH = {
       'panel.label': '超级困的大肥鱼',
@@ -32,6 +34,7 @@ window.__ModuleLoader__.load({
       'tab.status': '状态',
       'tab.notebook': '记事本',
       'tab.history': '历史记录',
+      'tab.settings': '设置',
       'status.awake': '醒着',
       'status.sleeping': '睡着',
       'status.paused': '生活时钟暂停',
@@ -135,6 +138,63 @@ window.__ModuleLoader__.load({
       'kind.error': '出错',
       'kind.auto-diary': '自动记录',
       'kind.read-chats': '看过聊天',
+      'now.energyBadge': '精力 {energy}/100',
+      'now.energyRest': '精力 0，还在睡',
+      'now.energyRestSub': '不会自动醒来活动；发条消息给她，回复完就会困。',
+      'detail.energy': '精力值',
+      'detail.energyValue': '{energy} / 100',
+      'detail.idleImmediate': '回复完就困',
+      'detail.noActivity': '不会自主活动',
+      'settings.eyebrow': '大肥鱼的小旋钮',
+      'settings.title': '设置',
+      'settings.subtitle': '这里的修改会保存在本机，并作用于所有大肥鱼会话。',
+      'settings.loading': '正在读取设置…',
+      'settings.loadErrorTitle': '设置没读出来',
+      'settings.loadErrorHint': '宿主可能还没准备好，稍后再试一次。',
+      'settings.retry': '再试一次',
+      'settings.loadErrorGeneric': '读取设置失败，请稍后再试。',
+      'settings.persona.title': '全局人格提示词',
+      'settings.persona.hint': '会追加到所有大肥鱼会话（自主清醒、QQ 聊天、/fish adopt 和 preset 会话）的内置人格后面；不会覆盖安全边界与生活规则。留空则使用默认人格。',
+      'settings.persona.placeholder': '例如：说话再软一点，喜欢用“呀”结尾；记住我总爱忘了喝水……',
+      'settings.persona.count': '{count} / {max} 字',
+      'settings.energy.title': '精力值',
+      'settings.energy.description': '精力越高越不容易困、能玩更久；越低越容易犯困，也会睡得更久。0 表示不会自主醒来活动，只能被消息叫醒，回复完就会困；30 是默认的“较为平均”；100 是非常活跃。',
+      'settings.energy.value': '{value} / 100',
+      'settings.energy.min': '0 · 只想睡觉',
+      'settings.energy.mid': '30 · 平均',
+      'settings.energy.max': '100 · 非常活跃',
+      'settings.energy.previewTitle': '按当前精力值，她大概是这样的：',
+      'settings.energy.effectActivity': '单次独处最长约 {minutes} 分钟',
+      'settings.energy.effectIdle': '聊天安静后约 {time} 犯困',
+      'settings.energy.effectNap': '自然小睡约 {min}–{max} 分钟',
+      'settings.energy.effectWakes': '每小时内最多自主醒来 {count} 次',
+      'settings.energy.zeroNote': '精力 0：不会自动醒来活动。可以给她发消息，回复完就会困；也可以手动把精力调高。',
+      'settings.activities.title': '自主活动开关',
+      'settings.activities.hint': '关闭后，大肥鱼就不能再主动进行这项活动。休息、发呆、写睡前小记和睡觉始终允许。工具类开关会在下一次醒来或新会话时完全生效。',
+      'settings.activity.watch-video.label': '看视频',
+      'settings.activity.watch-video.desc': '用隔离的无头浏览器看 B 站视频（含 B 站搜索），不会动老大的浏览器或键鼠。',
+      'settings.activity.read-dsh-chats.label': '翻老大的 DSH 聊天记录',
+      'settings.activity.read-dsh-chats.desc': '看最近 1～5 条聊天；每次清醒只能看一次，看完就困。',
+      'settings.activity.view-photos.label': '翻图库照片',
+      'settings.activity.view-photos.desc': '随机挑老大的照片来看看。',
+      'settings.activity.journal.label': '写随想 / 主动补记事本',
+      'settings.activity.journal.desc': '自己动笔写点东西；醒来读记忆和 fish_finish_activity 的睡前小记不受影响。',
+      'settings.activity.contact-boss.label': '主动找老大 / 分享',
+      'settings.activity.contact-boss.desc': '通过 QQ 手机发消息或分享；直接回复老大的聊天不受影响，老大在忙时仍会被拦下。',
+      'settings.activity.explore.label': '其它小探索',
+      'settings.activity.explore.desc': '上网查资料、读本地文件（web_search / web_fetch / read / glob / grep）；关闭后这些工具下次醒来不会加载。',
+      'settings.restNote': '休息、发呆、写睡前小记和睡觉永远允许，不需要开关。',
+      'settings.save': '保存设置',
+      'settings.saving': '保存中…',
+      'settings.saved': '已保存，新设置已经生效。',
+      'settings.unsaved': '有未保存的修改',
+      'settings.saveError': '没保存成功，请检查设置后再试一次。',
+      'settings.reset': '恢复默认',
+      'settings.neverSaved': '还没保存过（使用默认值）',
+      'settings.savedAt': '上次保存于 {time}',
+      'settings.error.invalid-energy': '精力值必须是 0～100 的整数。',
+      'settings.error.invalid-persona': '人格提示词太长了（最多 4000 字）。',
+      'settings.error.generic': '保存失败，请检查设置后再试一次。',
       'duration.soon': '马上',
       'duration.seconds': '{n} 秒',
       'duration.minutes': '{n} 分钟',
@@ -165,6 +225,7 @@ window.__ModuleLoader__.load({
       'tab.status': 'Status',
       'tab.notebook': 'Notebook',
       'tab.history': 'History',
+      'tab.settings': 'Settings',
       'status.awake': 'Awake',
       'status.sleeping': 'Asleep',
       'status.paused': 'Life clock paused',
@@ -268,6 +329,63 @@ window.__ModuleLoader__.load({
       'kind.error': 'Error',
       'kind.auto-diary': 'Auto note',
       'kind.read-chats': 'Chat peek',
+      'now.energyBadge': 'Energy {energy}/100',
+      'now.energyRest': 'Energy 0 · still sleeping',
+      'now.energyRestSub': 'No autonomous wake-ups; send a message and she will get sleepy right after replying.',
+      'detail.energy': 'Energy',
+      'detail.energyValue': '{energy} / 100',
+      'detail.idleImmediate': 'Sleepy right after replying',
+      'detail.noActivity': 'No autonomous activity',
+      'settings.eyebrow': 'Little knobs for the fish',
+      'settings.title': 'Settings',
+      'settings.subtitle': 'Changes are saved on this computer and apply to every fish session.',
+      'settings.loading': 'Loading settings…',
+      'settings.loadErrorTitle': "Couldn't load settings",
+      'settings.loadErrorHint': 'The Host may still be getting ready. Try again in a moment.',
+      'settings.retry': 'Try again',
+      'settings.loadErrorGeneric': 'Could not load settings. Please try again.',
+      'settings.persona.title': 'Global persona prompt',
+      'settings.persona.hint': 'Appended after the built-in personality in every fish session (autonomous wakes, QQ chats, /fish adopt and preset sessions). It never replaces the safety boundaries or life rules. Leave empty for the default personality.',
+      'settings.persona.placeholder': 'e.g. Speak a little softer, end sentences with “ya”, and remember that I always forget to drink water…',
+      'settings.persona.count': '{count} / {max} chars',
+      'settings.energy.title': 'Energy',
+      'settings.energy.description': 'Higher energy means she gets sleepy less easily and can play longer; lower energy makes her tire faster and nap longer. 0 means no autonomous wake-ups: she can only be woken by a message and gets sleepy right after replying. 30 is the balanced default; 100 is very active.',
+      'settings.energy.value': '{value} / 100',
+      'settings.energy.min': '0 · just sleepy',
+      'settings.energy.mid': '30 · balanced',
+      'settings.energy.max': '100 · very active',
+      'settings.energy.previewTitle': 'With this energy, she roughly looks like this:',
+      'settings.energy.effectActivity': 'Solo time up to about {minutes} min',
+      'settings.energy.effectIdle': 'Dozes off about {time} after a chat goes quiet',
+      'settings.energy.effectNap': 'Natural nap about {min}–{max} min',
+      'settings.energy.effectWakes': 'Up to {count} autonomous wakes per hour',
+      'settings.energy.zeroNote': 'Energy 0: no autonomous wake-ups. Send her a message and she will sleep again right after replying; you can also raise her energy again.',
+      'settings.activities.title': 'Autonomous activity switches',
+      'settings.activities.hint': 'When an activity is off, she cannot start it. Resting, daydreaming, bedtime notes and sleeping are always allowed. Tool-type switches take full effect on her next wake or a new session.',
+      'settings.activity.watch-video.label': 'Watch videos',
+      'settings.activity.watch-video.desc': 'Watch Bilibili videos (including Bilibili search) in an isolated headless browser. Your browser, mouse and keyboard are never touched.',
+      'settings.activity.read-dsh-chats.label': 'Read the boss DSH chats',
+      'settings.activity.read-dsh-chats.desc': 'Peek at the latest 1–5 chat messages; only once per wake, and it makes her sleepy.',
+      'settings.activity.view-photos.label': 'Browse the photo library',
+      'settings.activity.view-photos.desc': 'Pick random photos from the boss photo library to look at.',
+      'settings.activity.journal.label': 'Write musings / add notebook notes',
+      'settings.activity.journal.desc': 'Voluntarily write her own notes. Reading memory at wake-up and the bedtime summary from fish_finish_activity are not affected.',
+      'settings.activity.contact-boss.label': 'Reach out to the boss / share',
+      'settings.activity.contact-boss.desc': 'Send a message or share through the QQ phone. Direct replies to the boss are unaffected, and messages are still blocked while the boss is working.',
+      'settings.activity.explore.label': 'Other little explorations',
+      'settings.activity.explore.desc': 'Web research and local file reading (web_search, web_fetch, read, glob, grep). When off, these tools are not loaded on her next wake.',
+      'settings.restNote': 'Resting, daydreaming, bedtime notes and sleeping are always allowed and need no switch.',
+      'settings.save': 'Save settings',
+      'settings.saving': 'Saving…',
+      'settings.saved': 'Saved. The new settings are active.',
+      'settings.unsaved': 'Unsaved changes',
+      'settings.saveError': 'Could not save. Check the settings and try again.',
+      'settings.reset': 'Restore defaults',
+      'settings.neverSaved': 'Not saved yet (defaults in use)',
+      'settings.savedAt': 'Last saved {time}',
+      'settings.error.invalid-energy': 'Energy must be an integer from 0 to 100.',
+      'settings.error.invalid-persona': 'The persona prompt is too long (maximum 4000 characters).',
+      'settings.error.generic': 'Could not save. Check the settings and try again.',
       'duration.soon': 'any moment',
       'duration.seconds': '{n}s',
       'duration.minutes': '{n} min',
@@ -758,12 +876,178 @@ window.__ModuleLoader__.load({
         line-height: 1.6;
       }
       .fish-ui-footer-dot { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+      .fish-ui-settings { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+      .fish-ui-textarea {
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 150px;
+        margin-top: 14px;
+        padding: 12px 14px;
+        resize: vertical;
+        border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 12px;
+        background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-primary);
+        font: inherit;
+        font-size: 13px;
+        line-height: 1.7;
+      }
+      .fish-ui-textarea::placeholder { color: var(--dsw-alias-label-secondary); opacity: 0.76; }
+      .fish-ui-textarea:focus-visible, .fish-ui-range:focus-visible, .fish-ui-switch:focus-visible {
+        outline: 2px solid var(--dsw-alias-brand-primary);
+        outline-offset: 2px;
+      }
+      .fish-ui-field-meta {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+        margin-top: 6px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .fish-ui-field-meta[data-over='true'] { color: var(--dsw-alias-state-error-primary); }
+      .fish-ui-energy-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .fish-ui-energy-value {
+        font-size: 28px;
+        font-weight: 600;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
+        font-variant-numeric: tabular-nums;
+      }
+      .fish-ui-range {
+        width: 100%;
+        margin: 14px 0 4px;
+        accent-color: var(--dsw-alias-brand-primary);
+        cursor: pointer;
+      }
+      .fish-ui-range:disabled { cursor: default; opacity: 0.6; }
+      .fish-ui-range-labels {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .fish-ui-effect-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 12px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .fish-ui-effect-list li {
+        padding: 5px 9px;
+        border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 8px;
+        background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+      .fish-ui-settings-note {
+        margin: 12px 0 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+      .fish-ui-switch-list { display: flex; flex-direction: column; margin-top: 6px; }
+      .fish-ui-switch-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 13px 0;
+        border-top: 1px solid var(--dsw-alias-border-l1);
+      }
+      .fish-ui-switch-row:first-child { border-top: 0; }
+      .fish-ui-switch-copy { min-width: 0; }
+      .fish-ui-switch-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.55; }
+      .fish-ui-switch-desc {
+        margin: 3px 0 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.65;
+        overflow-wrap: anywhere;
+      }
+      .fish-ui-switch {
+        position: relative;
+        flex: none;
+        width: 38px;
+        height: 22px;
+        padding: 0;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 999px;
+        background: var(--dsw-alias-bg-layer-2);
+        cursor: pointer;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+      .fish-ui-switch-thumb {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--dsw-alias-label-secondary);
+        transition: transform 0.15s ease, background 0.15s ease;
+      }
+      .fish-ui-switch[aria-checked='true'] {
+        border-color: var(--dsw-alias-brand-primary);
+        background: var(--dsw-alias-brand-primary);
+      }
+      .fish-ui-switch[aria-checked='true'] .fish-ui-switch-thumb {
+        transform: translateX(16px);
+        background: var(--dsw-alias-bg-base);
+      }
+      .fish-ui-switch:disabled { opacity: 0.55; cursor: default; }
+      .fish-ui-settings-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-top: 16px;
+      }
+      .fish-ui-settings-status {
+        flex: 1 1 240px;
+        min-width: 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+        text-align: right;
+        overflow-wrap: anywhere;
+      }
+      .fish-ui-settings-status[data-error='true'] { color: var(--dsw-alias-state-error-primary); }
+      .fish-ui-settings-status[data-saved='true'] { color: var(--dsw-alias-state-success-primary); }
+      .fish-ui-button-primary {
+        border-color: var(--dsw-alias-brand-primary);
+        background: var(--dsw-alias-brand-primary);
+        color: var(--dsw-alias-bg-base);
+      }
+      .fish-ui-button-primary:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary) 86%, var(--dsw-alias-label-primary));
+      }
+      .fish-ui-button:disabled { cursor: default; opacity: 0.55; }
+      @media (prefers-reduced-motion: reduce) {
+        .fish-ui-switch, .fish-ui-switch-thumb { transition: none; }
+      }
       @media (max-width: 760px) {
         .fish-ui-header { align-items: flex-start; flex-direction: column; gap: 12px; }
         .fish-ui-header-tools { justify-content: flex-start; }
         .fish-ui-grid { grid-template-columns: minmax(0, 1fr); }
         .fish-ui-details { grid-template-columns: minmax(0, 1fr); }
         .fish-ui-now-title { font-size: 24px; }
+        .fish-ui-settings-status { flex-basis: 100%; text-align: left; }
       }
       @media (max-width: 480px) {
         .fish-ui-inner { padding-right: 16px; padding-left: 16px; }
@@ -924,6 +1208,43 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function settingsDraftOf(settings) {
+      return {
+        personaPrompt: typeof settings?.personaPrompt === 'string' ? settings.personaPrompt : '',
+        energy: Number.isInteger(settings?.energy) ? settings.energy : 30,
+        activities: { ...(settings?.activities ?? {}) },
+      };
+    }
+
+    function energyPreview(base, energy) {
+      const e = Number.isInteger(energy) && energy >= 0 && energy <= 100 ? energy : 30;
+      const idleBase = Number(base?.idleSleepDelayMs) || 0;
+      const activityBase = Number(base?.maxActivityMs) || 0;
+      const wakesBase = Number(base?.maxWakesPerHour) || 0;
+      const napMinBase = Number(base?.daytimeNapMinMs) || 0;
+      const napMaxBase = Number(base?.daytimeNapMaxMs) || 0;
+      const idleMs = e === 0 ? 0 : Math.max(1000, Math.round(idleBase * (e / 30)));
+      const activityMs = e === 0 ? 0 : Math.max(60_000, Math.round(activityBase * (e / 30)));
+      const wakes = e === 0 ? 0 : Math.max(1, Math.round(wakesBase * (e / 30)));
+      const factor = e === 0 ? 3 : e < 30 ? Math.min(3, 30 / Math.max(e, 1)) : Math.max(0.3, 30 / e);
+      const napMin = Math.max(60_000, Math.round(napMinBase * factor));
+      const napMax = Math.max(napMin, Math.round(napMaxBase * factor));
+      return {
+        energy: e,
+        chatIdleSeconds: Math.round(idleMs / 1000),
+        maxActivityMinutes: Math.round(activityMs / 60_000),
+        maxWakesPerHour: wakes,
+        napMinMinutes: Math.round(napMin / 60_000),
+        napMaxMinutes: Math.round(napMax / 60_000),
+      };
+    }
+
+    function settingsErrorText(code, t) {
+      if (code === 'invalid-energy') return t('settings.error.invalid-energy');
+      if (code === 'invalid-persona' || code === 'settings-too-large') return t('settings.error.invalid-persona');
+      return t('settings.error.generic');
+    }
+
     function MiniCard({ icon, title, big, sub }) {
       return h('section', { className: 'fish-ui-card fish-ui-mini' },
         h('div', { className: 'fish-ui-mini-head' }, h(icon, { size: 15 }), h('span', null, title)),
@@ -940,8 +1261,12 @@ window.__ModuleLoader__.load({
       const awake = !s.paused && s.phase === 'awake';
       const min = s.napMinutes.min;
       const max = s.napMinutes.max;
+      const energy = Number.isInteger(s.energy) ? s.energy : 30;
 
-      const chips = [h('span', { className: 'fish-ui-chip', key: 'fixed' }, t('now.fixedBadge', { start: s.fixedSleep.start, end: s.fixedSleep.end }))];
+      const chips = [
+        h('span', { className: 'fish-ui-chip', key: 'energy' }, t('now.energyBadge', { energy })),
+        h('span', { className: 'fish-ui-chip', key: 'fixed' }, t('now.fixedBadge', { start: s.fixedSleep.start, end: s.fixedSleep.end })),
+      ];
       if (sleeping && Number.isFinite(s.wakeAt)) {
         chips.push(h('span', { className: 'fish-ui-chip', key: 'sleep' }, t('now.untilWake', { time: duration(s.wakeAt - now, t) })));
       }
@@ -958,6 +1283,9 @@ window.__ModuleLoader__.load({
       if (s.paused) {
         nextBig = t('common.paused');
         nextSub = s.underlyingPhase === 'sleeping' ? t('status.paused.sleeping') : t('status.paused.awake');
+      } else if (sleeping && energy <= 0) {
+        nextBig = t('now.energyRest');
+        nextSub = t('now.energyRestSub');
       } else if (sleeping && Number.isFinite(s.wakeAt)) {
         nextBig = formatClock(s.wakeAt, localeId, tz);
         nextSub = `${formatDateTime(s.wakeAt, localeId, tz)} · ${t(wakeSourceKey(s))}`;
@@ -1004,10 +1332,11 @@ window.__ModuleLoader__.load({
       } else proactiveValue += ` · ${t('now.proactive.availableNow')}`;
 
       const rows = [
+        ['detail.energy', t('detail.energyValue', { energy })],
         ['detail.fixedSleep', `${s.fixedSleep.start}–${s.fixedSleep.end} · ${s.timezone}`],
         ['detail.nap', t('detail.napValue', { min, max })],
-        ['detail.idle', t('detail.idleValue', { minutes: s.idleSleepDelayMinutes })],
-        ['detail.maxActivity', t('detail.maxActivityValue', { minutes: s.maxActivityMinutes })],
+        ['detail.idle', s.idleSleepDelayMinutes <= 0 ? t('detail.idleImmediate') : t('detail.idleValue', { minutes: s.idleSleepDelayMinutes })],
+        ['detail.maxActivity', s.maxActivityMinutes <= 0 ? t('detail.noActivity') : t('detail.maxActivityValue', { minutes: s.maxActivityMinutes })],
         ['detail.lastWake', formatDateTime(s.lastWakeAt, localeId, tz)],
         ['detail.lastSleep', formatDateTime(s.lastSleepAt, localeId, tz)],
         ['detail.lastActivity', formatDateTime(s.lastActivityAt, localeId, tz)],
@@ -1158,7 +1487,229 @@ window.__ModuleLoader__.load({
                 h('time', { className: 'fish-ui-event-time' }, formatClock(item.at, localeId, tz))),
               h('h4', { className: 'fish-ui-event-title' }, item.title),
               item.detail ? h('p', { className: 'fish-ui-event-detail' }, item.detail) : null);
-            })))));
+      })))));
+    }
+
+    function SettingsView({ t, localeId, timezone, onSaved }) {
+      const [payload, setPayload] = React.useState(null);
+      const [baseline, setBaseline] = React.useState(null);
+      const [draft, setDraft] = React.useState(null);
+      const [loading, setLoading] = React.useState(true);
+      const [loadError, setLoadError] = React.useState(null);
+      const [saving, setSaving] = React.useState(false);
+      const [saveProblem, setSaveProblem] = React.useState(null);
+      const [savedFlash, setSavedFlash] = React.useState(false);
+      const sequence = React.useRef(0);
+
+      const loadSettings = React.useCallback(async () => {
+        const seq = ++sequence.current;
+        setLoading(true);
+        setLoadError(null);
+        try {
+          const response = await fetch(SETTINGS_ROUTE, { headers: { Accept: 'application/json' } });
+          let next = null;
+          try { next = await response.json(); } catch { /* handled below */ }
+          if (!response.ok || !next || next.ok !== true) throw new Error(next?.error || `HTTP ${response.status}`);
+          if (seq !== sequence.current) return;
+          const nextDraft = settingsDraftOf(next.settings);
+          setPayload(next);
+          setBaseline(nextDraft);
+          setDraft(nextDraft);
+          setSavedFlash(false);
+          setSaveProblem(null);
+        } catch (cause) {
+          if (seq !== sequence.current) return;
+          setLoadError(cause instanceof Error ? cause.message : String(cause));
+        } finally {
+          if (seq === sequence.current) setLoading(false);
+        }
+      }, []);
+
+      React.useEffect(() => {
+        void loadSettings();
+        return () => { sequence.current += 1; };
+      }, [loadSettings]);
+
+      const header = h('div', { className: 'fish-ui-section-head' },
+        h('p', { className: 'fish-ui-eyebrow' }, t('settings.eyebrow')),
+        h('h2', null, t('settings.title')),
+        h('p', null, t('settings.subtitle')));
+
+      if (loading) {
+        return h('div', { className: 'fish-ui-panel' }, header,
+          h('div', { className: 'fish-ui-state', role: 'status', 'aria-live': 'polite' },
+            h('div', { className: 'fish-ui-spinner', 'aria-hidden': 'true' }),
+            h('p', null, t('settings.loading'))));
+      }
+      if (loadError !== null || payload === null || draft === null || baseline === null) {
+        return h('div', { className: 'fish-ui-panel' }, header,
+          h('div', { className: 'fish-ui-state', role: 'alert' },
+            h('div', { className: 'fish-ui-state-title' }, t('settings.loadErrorTitle')),
+            h('p', null, t('settings.loadErrorHint')),
+            h('p', null, t('settings.loadErrorGeneric')),
+            h('button', { type: 'button', className: 'fish-ui-button', onClick: () => { void loadSettings(); } }, t('settings.retry'))));
+      }
+
+      const limits = payload.limits;
+      const personaMax = limits?.personaMaxChars ?? 4000;
+      const energyMin = limits?.energy?.min ?? 0;
+      const energyMax = limits?.energy?.max ?? 100;
+      const energyStep = limits?.energy?.step ?? 1;
+      const trimmedPersona = draft.personaPrompt.trim();
+      const personaCount = draft.personaPrompt.length;
+      const personaOver = trimmedPersona.length > personaMax;
+      const energyValid = Number.isInteger(draft.energy) && draft.energy >= energyMin && draft.energy <= energyMax;
+      const validation = !energyValid
+        ? t('settings.error.invalid-energy')
+        : personaOver ? t('settings.error.invalid-persona') : null;
+      const sameActivities = SETTINGS_ACTIVITY_IDS.every((id) => (draft.activities[id] !== false) === (baseline.activities[id] !== false));
+      const dirty = trimmedPersona !== baseline.personaPrompt || draft.energy !== baseline.energy || !sameActivities;
+      const effects = energyPreview(payload.energyBase, draft.energy);
+      const savedAtText = Number.isFinite(payload.settings.updatedAt) && payload.settings.updatedAt > 0
+        ? t('settings.savedAt', { time: formatDateTime(payload.settings.updatedAt, localeId, timezone || 'UTC') })
+        : t('settings.neverSaved');
+
+      const updateDraft = (patch) => {
+        setDraft((previous) => ({ ...previous, ...patch }));
+        setSavedFlash(false);
+        setSaveProblem(null);
+      };
+      const toggleActivity = (id) => {
+        setDraft((previous) => ({
+          ...previous,
+          activities: { ...previous.activities, [id]: previous.activities[id] === false },
+        }));
+        setSavedFlash(false);
+        setSaveProblem(null);
+      };
+      const restoreDefaults = () => {
+        setDraft(settingsDraftOf(payload.defaults));
+        setSavedFlash(false);
+        setSaveProblem(null);
+      };
+      const save = async () => {
+        if (saving || validation !== null || !dirty) return;
+        setSaving(true);
+        setSaveProblem(null);
+        setSavedFlash(false);
+        try {
+          const response = await fetch(SETTINGS_ROUTE, {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              personaPrompt: trimmedPersona,
+              energy: draft.energy,
+              activities: { ...draft.activities },
+            }),
+          });
+          let next = null;
+          try { next = await response.json(); } catch { /* handled below */ }
+          if (!response.ok || !next || next.ok !== true) {
+            const error = new Error(next?.error || `HTTP ${response.status}`);
+            error.code = next?.code;
+            throw error;
+          }
+          const nextDraft = settingsDraftOf(next.settings);
+          setPayload(next);
+          setBaseline(nextDraft);
+          setDraft(nextDraft);
+          setSavedFlash(true);
+          setSaveProblem(null);
+          if (typeof onSaved === 'function') onSaved();
+        } catch (cause) {
+          setSaveProblem(settingsErrorText(cause?.code, t));
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      const activityRows = SETTINGS_ACTIVITY_IDS.map((id) => {
+        const on = draft.activities[id] !== false;
+        const label = t(`settings.activity.${id}.label`);
+        return h('div', { className: 'fish-ui-switch-row', key: id },
+          h('div', { className: 'fish-ui-switch-copy' },
+            h('div', { className: 'fish-ui-switch-title' }, label),
+            h('p', { className: 'fish-ui-switch-desc' }, t(`settings.activity.${id}.desc`))),
+          h('button', {
+            type: 'button', role: 'switch', className: 'fish-ui-switch',
+            'aria-checked': on ? 'true' : 'false', 'aria-label': label,
+            disabled: saving, onClick: () => toggleActivity(id),
+          }, h('span', { className: 'fish-ui-switch-thumb', 'aria-hidden': 'true' })));
+      });
+
+      const effectItems = effects.energy === 0
+        ? h('p', { className: 'fish-ui-settings-note' }, t('settings.energy.zeroNote'))
+        : h('ul', { className: 'fish-ui-effect-list' },
+          h('li', null, t('settings.energy.effectActivity', { minutes: effects.maxActivityMinutes })),
+          h('li', null, t('settings.energy.effectIdle', { time: duration(effects.chatIdleSeconds * 1000, t) })),
+          h('li', null, t('settings.energy.effectNap', { min: effects.napMinMinutes, max: effects.napMaxMinutes })),
+          h('li', null, t('settings.energy.effectWakes', { count: effects.maxWakesPerHour })));
+
+      const statusText = saveProblem !== null
+        ? saveProblem
+        : validation !== null
+          ? validation
+          : savedFlash && !dirty
+            ? t('settings.saved')
+            : dirty ? t('settings.unsaved') : savedAtText;
+
+      return h('div', { className: 'fish-ui-panel' }, header,
+        h('div', { className: 'fish-ui-settings' },
+          h('section', { className: 'fish-ui-card' },
+            h('div', { className: 'fish-ui-card-head' },
+              h('h3', { className: 'fish-ui-section-title' }, t('settings.persona.title'))),
+            h('p', { className: 'fish-ui-muted', style: { marginTop: 0 } }, t('settings.persona.hint')),
+            h('textarea', {
+              id: 'fish-settings-persona', className: 'fish-ui-textarea', rows: 7,
+              value: draft.personaPrompt, placeholder: t('settings.persona.placeholder'),
+              disabled: saving, 'aria-label': t('settings.persona.title'),
+              'aria-describedby': 'fish-settings-persona-meta',
+              onChange: (event) => updateDraft({ personaPrompt: event.target.value }),
+            }),
+            h('div', {
+              id: 'fish-settings-persona-meta', className: 'fish-ui-field-meta',
+              'data-over': personaOver ? 'true' : undefined,
+            },
+            h('span', null, t('settings.persona.count', { count: personaCount, max: personaMax })),
+            personaOver ? h('span', null, t('settings.error.invalid-persona')) : null)),
+          h('section', { className: 'fish-ui-card' },
+            h('div', { className: 'fish-ui-card-head' },
+              h('h3', { className: 'fish-ui-section-title' }, t('settings.energy.title')),
+              h('span', { className: 'fish-ui-energy-value' }, t('settings.energy.value', { value: draft.energy }))),
+            h('p', { className: 'fish-ui-muted', style: { marginTop: 0 } }, t('settings.energy.description')),
+            h('input', {
+              id: 'fish-settings-energy', type: 'range', className: 'fish-ui-range',
+              min: energyMin, max: energyMax, step: energyStep, value: draft.energy,
+              disabled: saving, 'aria-label': t('settings.energy.title'),
+              'aria-valuetext': t('settings.energy.value', { value: draft.energy }),
+              onChange: (event) => updateDraft({ energy: Number(event.target.value) }),
+            }),
+            h('div', { className: 'fish-ui-range-labels', 'aria-hidden': 'true' },
+              h('span', null, t('settings.energy.min')),
+              h('span', null, t('settings.energy.mid')),
+              h('span', null, t('settings.energy.max'))),
+            h('p', { className: 'fish-ui-settings-note' }, t('settings.energy.previewTitle')),
+            effectItems),
+          h('section', { className: 'fish-ui-card' },
+            h('div', { className: 'fish-ui-card-head' },
+              h('h3', { className: 'fish-ui-section-title' }, t('settings.activities.title'))),
+            h('p', { className: 'fish-ui-muted', style: { marginTop: 0 } }, t('settings.activities.hint')),
+            h('div', { className: 'fish-ui-switch-list', role: 'group', 'aria-label': t('settings.activities.title') }, activityRows),
+            h('p', { className: 'fish-ui-settings-note' }, t('settings.restNote')))),
+        h('div', { className: 'fish-ui-settings-actions' },
+          h('button', {
+            type: 'button', className: 'fish-ui-button fish-ui-button-primary',
+            disabled: saving || !dirty || validation !== null, onClick: () => { void save(); },
+          }, saving ? t('settings.saving') : t('settings.save')),
+          h('button', {
+            type: 'button', className: 'fish-ui-button',
+            disabled: saving || !dirty, onClick: restoreDefaults,
+          }, t('settings.reset')),
+          h('div', {
+            className: 'fish-ui-settings-status', role: 'status', 'aria-live': 'polite',
+            'data-error': saveProblem !== null || validation !== null ? 'true' : undefined,
+            'data-saved': savedFlash && dirty === false && validation === null && saveProblem === null ? 'true' : undefined,
+          }, statusText)));
     }
 
     function FishLifePage(props) {
@@ -1229,6 +1780,7 @@ window.__ModuleLoader__.load({
         ['status', t('tab.status')],
         ['notebook', t('tab.notebook')],
         ['history', t('tab.history')],
+        ['settings', t('tab.settings')],
       ];
       const info = data ? phaseInfo(data.state, t) : null;
       const timezone = data?.state.timezone || 'UTC';
@@ -1261,6 +1813,8 @@ window.__ModuleLoader__.load({
         content = h(NotebookView, { data, t, localeId });
       } else if (tab === 'history') {
         content = h(HistoryView, { data, t, localeId });
+      } else if (tab === 'settings') {
+        content = h(SettingsView, { t, localeId, timezone, onSaved: () => { void load(); } });
       } else {
         content = h(StatusView, { data, now, t, localeId });
       }

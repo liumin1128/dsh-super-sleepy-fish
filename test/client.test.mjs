@@ -99,6 +99,15 @@ test('client dictionaries have matching Chinese and English keys', () => {
   assert.equal(dictionaries.en['panel.label'], 'Super-sleepy big fish')
   assert.equal(dictionaries.zh['tab.notebook'], '记事本')
   assert.equal(dictionaries.en['tab.history'], 'History')
+  assert.equal(dictionaries.zh['tab.settings'], '设置')
+  assert.equal(dictionaries.en['tab.settings'], 'Settings')
+  for (const id of ['watch-video', 'read-dsh-chats', 'view-photos', 'journal', 'contact-boss', 'explore']) {
+    for (const suffix of ['label', 'desc']) {
+      const key = `settings.activity.${id}.${suffix}`
+      assert.equal(typeof dictionaries.zh[key], 'string', `missing zh ${key}`)
+      assert.equal(typeof dictionaries.en[key], 'string', `missing en ${key}`)
+    }
+  }
 })
 
 test('every literal t() key in the client exists in both dictionaries', () => {

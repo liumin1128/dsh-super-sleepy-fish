@@ -27,12 +27,15 @@ import { formatBilibiliResults, searchBilibili } from './lib/bilibili.js'
 import { createBossActivityDetector, describeBossActivity } from './lib/boss-activity.js'
 import { collectRecentBossChats, formatBossChatsText } from './lib/boss-chats.js'
 import { findChromeBinary, watchVideoHeadless } from './lib/headless-watch.js'
+import { describeEnergyEffects, effectiveChatIdleDelayMs, effectiveMaxActivityMs, effectiveNapRangeMs, ENERGY_DEFAULT, ENERGY_MAX, ENERGY_MIN } from './lib/energy.js'
+import { ACTIVITY_IDS, ACTIVITY_NAMES_ZH, DEFAULT_SETTINGS, PERSONA_MAX_CHARS, SettingsStore, SettingsValidationError } from './lib/settings.js'
 
 export const name = 'super-sleepy-fish'
 export const inject = ['agents', 'tools', 'systemPrompt']
 
 const TIMEOUT = Symbol('timeout')
 const OVERVIEW_ROUTE = '/super-sleepy-fish/api/overview'
+const SETTINGS_ROUTE = '/super-sleepy-fish/api/settings'
 const FISH_SAFE_INHERITED = [
   'read',
   'read_image',
@@ -42,14 +45,15 @@ const FISH_SAFE_INHERITED = [
   'web_fetch',
   'skill',
 ]
+const EXPLORE_INHERITED = new Set(['read', 'glob', 'grep', 'web_search', 'web_fetch'])
 /**
  * Install an allow mask over inherited tools. The known-inherited set can
  * differ by composition (for example a profile without web providers),
  * so prune only names the registry explicitly reports as unknown. Own fish
  * tools live in the agent's own layer and are unaffected by this mask.
  */
-function installInheritedAllowlist(context) {
-  let allow = [...FISH_SAFE_INHERITED]
+function installInheritedAllowlist(context, activities = {}) {
+  let allow = FISH_SAFE_INHERITED.filter((name) => activities.explore !== false || !EXPLORE_INHERITED.has(name))
   for (;;) {
     try {
       return context.tools.restrict({ allow })
@@ -72,6 +76,7 @@ const INTERRUPT_TITLES = {
   'sleep-now': '去睡觉',
   'asked-to-sleep': '去睡觉',
   'agent-disposed': '会话被关闭',
+  'energy-zero': '精力耗尽',
 }
 
 function safeGet(ctx, name) {
@@ -164,6 +169,24 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body))
 }
 
+async function readJsonBody(request, maxBytes = 64 * 1024) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buffer.length
+    if (total > maxBytes) throw new SettingsValidationError('settings-too-large', '设置内容太大了。')
+    chunks.push(buffer)
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  if (text === '') throw new SettingsValidationError('settings-shape', '设置不能是空的。')
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new SettingsValidationError('invalid-json', '设置不是有效的 JSON。')
+  }
+}
+
 export class FishRuntime {
   constructor(ctx, rawConfig) {
     this.ctx = ctx
@@ -178,6 +201,7 @@ export class FishRuntime {
     })
     this.store = new JsonStateStore(path.join(this.config.dataDir, 'state.json'))
     this.history = new HistoryLog(path.join(this.config.dataDir, 'history.jsonl'))
+    this.settingsStore = new SettingsStore(path.join(this.config.dataDir, 'settings.json'))
     this.bossActivity = createBossActivityDetector({
       awayThresholdSeconds: this.config.bossAwayThresholdSeconds,
     })
@@ -202,6 +226,19 @@ export class FishRuntime {
     return formatLocal(ms, this.config.timezone)
   }
 
+  currentSettings() {
+    return this.settingsStore.getSnapshot()
+  }
+
+  isActivityEnabled(id) {
+    return this.currentSettings().activities[id] !== false
+  }
+
+  activityDisabledMessage(id) {
+    const label = ACTIVITY_NAMES_ZH[id] ?? id
+    return `老大把「${label}」这个活动关掉了，现在不能做这项活动。可以做别的，或者去写小记、睡觉。`
+  }
+
   bossPhone() {
     if (!this.config.phoneEnabled) return null
     const prefs = readPhonePrefsSync(this.config.qqbotPrefsPath)
@@ -221,6 +258,10 @@ export class FishRuntime {
     await fs.mkdir(this.config.workspaceDir, { recursive: true })
     await this.notebook.init()
     await this.history.init()
+    const settingsInit = await this.settingsStore.init()
+    if (!settingsInit.ok) {
+      this.logger.warn(`settings.json 读取失败，先使用默认设置：${settingsInit.error ?? 'unknown'}`)
+    }
     this.life = new FishLife({
       config: this.config,
       notebook: this.notebook,
@@ -231,11 +272,13 @@ export class FishRuntime {
       },
       logger: this.logger,
       getChatBusy: () => this.isChatBusy(),
+      getEnergy: () => this.currentSettings().energy,
     })
     await this.life.init()
     this.installListeners()
     this.installCommand()
     this.installOverviewRoute()
+    this.installSettingsRoute()
     for (const agent of this.ctx.agents.list()) this.tryAdoptAgent(agent)
     this.tickTimer = setInterval(() => {
       void this.life.tick().catch((error) => this.logger.warn(`life tick failed: ${error?.message ?? String(error)}`))
@@ -402,6 +445,7 @@ export class FishRuntime {
           mode,
           now: Date.now(),
           config: this.config,
+          settings: this.currentSettings(),
           notebookText: this.notebook.readForPromptSync(this.config.notebookPromptChars),
           status: this.life.getStatus(),
         }),
@@ -411,7 +455,7 @@ export class FishRuntime {
       if (typeof promptDispose === 'function') disposers.push(promptDispose)
       if (typeof context.tools.restrict === 'function') {
         try {
-          const restrictDispose = installInheritedAllowlist(context)
+          const restrictDispose = installInheritedAllowlist(context, this.currentSettings().activities)
           if (typeof restrictDispose === 'function') disposers.push(restrictDispose)
         } catch (error) {
           this.logger.warn(`could not hide unrelated tools from fish agent: ${error?.message ?? String(error)}`)
@@ -568,7 +612,7 @@ export class FishRuntime {
 
       const how = wakeCause === 'alarm' ? '被闹钟叫醒' : wakeCause === 'manual' ? '被轻轻叫醒' : '睡到自然醒'
       await this.recordHistory('wake', '醒来了', `${how}，开启了一次新的独处`, Date.now())
-      const nudge = buildWakeNudge({ now: Date.now(), config: this.config, wakeCause })
+      const nudge = buildWakeNudge({ now: Date.now(), config: this.config, wakeCause, settings: this.currentSettings() })
       agent.followup(makeUserMessage(nudge))
       await agent.whenIdle()
 
@@ -759,6 +803,7 @@ export class FishRuntime {
   }
 
   async readBossDshChats(cycleId, args = {}) {
+    if (!this.isActivityEnabled('read-dsh-chats')) return this.activityDisabledMessage('read-dsh-chats')
     const active = this.activeCycle
     if (!active || active.cycleId !== cycleId) {
       throw new Error('现在不在一次自主清醒中，不用调用 fish_read_dsh_chats。')
@@ -913,6 +958,7 @@ export class FishRuntime {
     const text = String(message ?? '').trim()
     if (text === '') return failed('消息是空的，大肥鱼不知道要说什么。')
     if (text.length > 2000) return failed('一条手机消息太长啦，短一点才像大肥鱼说话。')
+    if (!this.isActivityEnabled('contact-boss')) return failed(this.activityDisabledMessage('contact-boss'))
     const phone = this.bossPhone()
     if (!phone) {
       const prefs = readPhonePrefsSync(this.config.qqbotPrefsPath)
@@ -1105,6 +1151,98 @@ export class FishRuntime {
     }
   }
 
+  installSettingsRoute() {
+    if (typeof this.ctx.inject !== 'function') return
+    try {
+      this.ctx.inject(['webServer'], (scope) => {
+        const server = scope.get('webServer')
+        if (!server || typeof server.register !== 'function') return
+        scope.effect(() => server.register({
+          kind: 'exact',
+          path: SETTINGS_ROUTE,
+          handler: (request, response) => { void this.handleSettingsRequest(request, response) },
+        }), 'super-sleepy-fish: settings route')
+      })
+    } catch (error) {
+      this.logger.warn(`could not install settings route: ${error?.message ?? String(error)}`)
+    }
+  }
+
+  getSettingsPayload() {
+    const settings = this.currentSettings()
+    return {
+      ok: true,
+      settings,
+      defaults: {
+        version: DEFAULT_SETTINGS.version,
+        personaPrompt: DEFAULT_SETTINGS.personaPrompt,
+        energy: DEFAULT_SETTINGS.energy,
+        activities: { ...DEFAULT_SETTINGS.activities },
+      },
+      activityIds: [...ACTIVITY_IDS],
+      limits: {
+        energy: { min: ENERGY_MIN, max: ENERGY_MAX, default: ENERGY_DEFAULT, step: 1 },
+        personaMaxChars: PERSONA_MAX_CHARS,
+      },
+      energyBase: {
+        idleSleepDelayMs: this.config.idleSleepDelayMs,
+        maxActivityMs: this.config.maxActivityMs,
+        maxWakesPerHour: this.config.maxWakesPerHour,
+        daytimeNapMinMs: this.config.daytimeNapMinMs,
+        daytimeNapMaxMs: this.config.daytimeNapMaxMs,
+      },
+      effects: describeEnergyEffects(this.config, settings.energy),
+    }
+  }
+
+  async updateSettings(patch) {
+    const before = this.currentSettings()
+    const saved = await this.settingsStore.savePatch(patch)
+    try {
+      if (before.energy <= 0 && saved.energy > 0) {
+        const resumed = await this.life.resumeFromEnergyRest()
+        if (resumed.resumed) await this.life.tick()
+      } else {
+        await this.life.tick()
+      }
+    } catch (error) {
+      this.logger.warn(`applying saved fish settings failed: ${error?.message ?? String(error)}`)
+    }
+    return saved
+  }
+
+  async handleSettingsRequest(request, response) {
+    const method = String(request.method ?? 'GET').toUpperCase()
+    if (method === 'GET') {
+      sendJson(response, 200, this.getSettingsPayload())
+      return
+    }
+    if (method === 'POST') {
+      const contentType = String(request.headers?.['content-type'] ?? '').toLowerCase()
+      if (!contentType.startsWith('application/json')) {
+        sendJson(response, 415, { ok: false, error: '设置接口只接受 application/json。' })
+        return
+      }
+      try {
+        const patch = await readJsonBody(request)
+        const settings = await this.updateSettings(patch)
+        const payload = this.getSettingsPayload()
+        payload.settings = settings
+        sendJson(response, 200, payload)
+      } catch (error) {
+        if (error instanceof SettingsValidationError) {
+          sendJson(response, 400, { ok: false, error: error.message, code: error.code })
+          return
+        }
+        this.logger.warn(`settings request failed: ${error?.message ?? String(error)}`)
+        sendJson(response, 500, { ok: false, error: '设置保存失败，请查看宿主日志。' })
+      }
+      return
+    }
+    response.setHeader('Allow', 'GET, POST')
+    sendJson(response, 405, { ok: false, error: 'method not allowed' })
+  }
+
   installOverviewRoute() {
     if (typeof this.ctx.inject !== 'function') return
     try {
@@ -1152,6 +1290,9 @@ export class FishRuntime {
     const archived = parseNotebookSections(rawArchive, this.config.timezone)
     const todayKey = zonedDayKey(now, this.config.timezone)
     const effectiveProactiveCount = rawState.proactiveDay === todayKey ? (rawState.proactiveCount ?? 0) : 0
+    const currentSettings = this.currentSettings()
+    const energy = currentSettings.energy
+    const napRange = effectiveNapRangeMs(this.config, energy)
     const timeline = [
       ...parsed.diary.filter((entry) => Number.isFinite(entry.at)).map((entry) => ({
         at: entry.at,
@@ -1211,12 +1352,17 @@ export class FishRuntime {
         nextFixedWakeAt: status.nextFixedWakeAt,
         timezone: this.config.timezone,
         fixedSleep: { start: this.config.fixedSleepStart, end: this.config.fixedSleepEnd },
+        energy,
+        energyMin: ENERGY_MIN,
+        energyMax: ENERGY_MAX,
+        energyDefault: ENERGY_DEFAULT,
         napMinutes: {
-          min: Math.round(this.config.daytimeNapMinMs / 60000),
-          max: Math.round(this.config.daytimeNapMaxMs / 60000),
+          min: Math.round(napRange.minMs / 60000),
+          max: Math.round(napRange.maxMs / 60000),
         },
-        idleSleepDelayMinutes: Math.round(this.config.idleSleepDelayMs / 60000),
-        maxActivityMinutes: Math.round(this.config.maxActivityMs / 60000),
+        idleSleepDelayMinutes: Math.round(effectiveChatIdleDelayMs(this.config, energy) / 60000),
+        maxActivityMinutes: Math.round(effectiveMaxActivityMs(this.config, energy) / 60000),
+        maxWakesPerHour: describeEnergyEffects(this.config, energy).maxWakesPerHour,
       },
       phone: {
         enabled: this.config.phoneEnabled,
