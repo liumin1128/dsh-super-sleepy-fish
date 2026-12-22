@@ -193,7 +193,7 @@ window.__ModuleLoader__.load({
       'settings.neverSaved': '还没保存过（使用默认值）',
       'settings.savedAt': '上次保存于 {time}',
       'settings.error.invalid-energy': '精力值必须是 0～100 的整数。',
-      'settings.error.invalid-persona': '人格提示词太长了（最多 4000 字）。',
+      'settings.error.invalid-persona': '人格提示词太长了（最多 10000 字）。',
       'settings.error.generic': '保存失败，请检查设置后再试一次。',
       'duration.soon': '马上',
       'duration.seconds': '{n} 秒',
@@ -384,7 +384,7 @@ window.__ModuleLoader__.load({
       'settings.neverSaved': 'Not saved yet (defaults in use)',
       'settings.savedAt': 'Last saved {time}',
       'settings.error.invalid-energy': 'Energy must be an integer from 0 to 100.',
-      'settings.error.invalid-persona': 'The persona prompt is too long (maximum 4000 characters).',
+      'settings.error.invalid-persona': 'The persona prompt is too long (maximum 10000 characters).',
       'settings.error.generic': 'Could not save. Check the settings and try again.',
       'duration.soon': 'any moment',
       'duration.seconds': '{n}s',
@@ -1551,7 +1551,7 @@ window.__ModuleLoader__.load({
       }
 
       const limits = payload.limits;
-      const personaMax = limits?.personaMaxChars ?? 4000;
+      const personaMax = limits?.personaMaxChars ?? 10000;
       const energyMin = limits?.energy?.min ?? 0;
       const energyMax = limits?.energy?.max ?? 100;
       const energyStep = limits?.energy?.step ?? 1;

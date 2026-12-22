@@ -17,6 +17,7 @@ import {
 test('default settings enable every autonomous activity with energy 30 and an empty persona', () => {
   assert.equal(DEFAULT_SETTINGS.energy, 30)
   assert.equal(DEFAULT_SETTINGS.personaPrompt, '')
+  assert.equal(PERSONA_MAX_CHARS, 10000)
   assert.equal(ACTIVITY_IDS.length, 6)
   assert.deepEqual(Object.keys(DEFAULT_ACTIVITIES), [...ACTIVITY_IDS])
   assert.ok(Object.values(DEFAULT_ACTIVITIES).every(Boolean))
@@ -42,6 +43,8 @@ test('invalid settings are rejected with descriptive codes', () => {
   assert.throws(() => mergeSettings(DEFAULT_SETTINGS, { nope: 1 }), (error) => error.code === 'unknown-field')
   assert.throws(() => mergeSettings(DEFAULT_SETTINGS, { personaPrompt: 42 }), (error) => error.code === 'invalid-persona')
   assert.throws(() => mergeSettings(DEFAULT_SETTINGS, { personaPrompt: 'x'.repeat(PERSONA_MAX_CHARS + 1) }), (error) => error.code === 'invalid-persona')
+  const longest = mergeSettings(DEFAULT_SETTINGS, { personaPrompt: ` ${'x'.repeat(PERSONA_MAX_CHARS)} ` })
+  assert.equal(longest.personaPrompt.length, 10000, '10000 characters must be accepted after trimming')
   for (const energy of [-1, 101, 30.5, '30', null]) {
     assert.throws(() => mergeSettings(DEFAULT_SETTINGS, { energy }), (error) => error.code === 'invalid-energy')
   }
