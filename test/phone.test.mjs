@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRelayPrompt, countBossPhoneCandidates, resolveBossPhone } from '../lib/phone.js'
+import { buildPhotoRelayPrompt, buildRelayPrompt, countBossPhoneCandidates, resolveBossPhone } from '../lib/phone.js'
 
 const prefs = {
   sessionIds: {
@@ -32,4 +32,16 @@ test('relay prompt carries the draft verbatim and forbids adding commentary', ()
   assert.match(prompt, /原样发给老大/u)
   assert.match(prompt, /不要调用任何工具/u)
   assert.match(prompt, /只输出草稿本身/u)
+})
+
+test('photo relay prompt asks the phone agent to send exact staged files and an optional caption', () => {
+  const prompt = buildPhotoRelayPrompt(['/tmp/qq media/a photo.jpg', '/tmp/qq media/b.png'], '两张都在这里啦。')
+  assert.match(prompt, /qqbot_send_file/u)
+  assert.ok(prompt.includes('/tmp/qq media/a photo.jpg'))
+  assert.ok(prompt.includes('/tmp/qq media/b.png'))
+  assert.ok(prompt.includes('两张都在这里啦。'))
+  assert.match(prompt, /不要改动路径/u)
+  const silent = buildPhotoRelayPrompt(['/tmp/one.jpg'], '')
+  assert.match(silent, /不要再额外输出文字/u)
+  assert.doesNotMatch(silent, /附言开始/u)
 })

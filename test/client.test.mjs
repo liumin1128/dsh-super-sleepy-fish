@@ -101,6 +101,12 @@ test('client dictionaries have matching Chinese and English keys', () => {
   assert.equal(dictionaries.en['tab.history'], 'History')
   assert.equal(dictionaries.zh['tab.settings'], '设置')
   assert.equal(dictionaries.en['tab.settings'], 'Settings')
+  assert.equal(dictionaries.zh['kind.photo'], '照片')
+  assert.equal(dictionaries.en['kind.photo'], 'Photo')
+  for (const key of ['photo.group', 'photo.open', 'photo.alt']) {
+    assert.equal(typeof dictionaries.zh[key], 'string', `missing zh ${key}`)
+    assert.equal(typeof dictionaries.en[key], 'string', `missing en ${key}`)
+  }
   for (const id of ['watch-video', 'read-dsh-chats', 'view-photos', 'journal', 'contact-boss', 'explore']) {
     for (const suffix of ['label', 'desc']) {
       const key = `settings.activity.${id}.${suffix}`

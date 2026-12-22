@@ -89,9 +89,10 @@ test('normalize config feeds notebook limits', () => {
 
 test('parseNotebookSections extracts long-term bullets and diary entries with sortable epochs', async () => {
   const { notebook } = await tempNotebook()
+  const photoPath = '/Users/example/Pictures/Photos Library.photoslibrary/originals/00/photo.jpeg'
   await notebook.addLongTerm('老大喜欢在晚上散步。', Date.parse('2026-12-22T08:30:00Z'))
   await notebook.appendLifeEntry({ title: '第一次醒来', summary: '窗边很安静。\n\n又眯了一会儿。', at: Date.parse('2026-12-22T08:31:00Z') })
-  await notebook.appendLifeEntry({ title: '第二次醒来', summary: '翻了两张照片。', at: Date.parse('2026-12-22T08:45:00Z') })
+  await notebook.appendLifeEntry({ title: '第二次醒来', summary: `翻了两张照片。\n\n看过的照片：\n- ${photoPath}`, at: Date.parse('2026-12-22T08:45:00Z') })
   const parsed = parseNotebookSections(await notebook.read(), 'Asia/Shanghai')
   assert.equal(parsed.longTerm.length, 2)
   assert.match(parsed.longTerm[1], /老大喜欢在晚上散步/u)
@@ -102,6 +103,8 @@ test('parseNotebookSections extracts long-term bullets and diary entries with so
   assert.equal(parsed.diary[0].summary, '窗边很安静。\n\n又眯了一会儿。')
   assert.equal(parsed.diary[1].title, '第二次醒来')
   assert.ok(parsed.diary[1].at > parsed.diary[0].at)
+  assert.deepEqual(parsed.diary[0].photos, [])
+  assert.deepEqual(parsed.diary[1].photos, [photoPath])
 })
 
 test('parseNotebookSections returns empty collections for an empty or unfamiliar text', () => {

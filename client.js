@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'fish-life';
     const ROUTE = '/super-sleepy-fish/api/overview';
     const SETTINGS_ROUTE = '/super-sleepy-fish/api/settings';
+    const PHOTO_ROUTE = '/super-sleepy-fish/api/photo';
     const POLL_MS = 20_000;
     const SETTINGS_ACTIVITY_IDS = ['watch-video', 'read-dsh-chats', 'view-photos', 'journal', 'contact-boss', 'explore'];
 
@@ -138,6 +139,7 @@ window.__ModuleLoader__.load({
       'kind.error': '出错',
       'kind.auto-diary': '自动记录',
       'kind.read-chats': '看过聊天',
+      'kind.photo': '照片',
       'now.energyBadge': '精力 {energy}/100',
       'now.energyRest': '精力 0，还在睡',
       'now.energyRestSub': '不会自动醒来活动；发条消息给她，回复完就会困。',
@@ -176,11 +178,11 @@ window.__ModuleLoader__.load({
       'settings.activity.read-dsh-chats.label': '翻老大的 DSH 聊天记录',
       'settings.activity.read-dsh-chats.desc': '看最近 1～5 条聊天；每次清醒只能看一次，看完就困。',
       'settings.activity.view-photos.label': '翻图库照片',
-      'settings.activity.view-photos.desc': '随机挑老大的照片来看看。',
+      'settings.activity.view-photos.desc': '随机挑老大的照片来看看；看过的地址会记进记录，还可以在鱼窝里预览。',
       'settings.activity.journal.label': '写随想 / 主动补记事本',
       'settings.activity.journal.desc': '自己动笔写点东西；醒来读记忆和 fish_finish_activity 的睡前小记不受影响。',
       'settings.activity.contact-boss.label': '主动找老大 / 分享',
-      'settings.activity.contact-boss.desc': '通过 QQ 手机发消息或分享；直接回复老大的聊天不受影响，老大在忙时仍会被拦下。',
+      'settings.activity.contact-boss.desc': '通过 QQ 手机发消息、分享或发照片；直接回复老大的聊天不受影响，老大在忙时仍会被拦下。',
       'settings.activity.explore.label': '其它小探索',
       'settings.activity.explore.desc': '上网查资料、读本地文件（web_search / web_fetch / read / glob / grep）；关闭后这些工具下次醒来不会加载。',
       'settings.restNote': '休息、发呆、写睡前小记和睡觉永远允许，不需要开关。',
@@ -195,6 +197,9 @@ window.__ModuleLoader__.load({
       'settings.error.invalid-energy': '精力值必须是 0～100 的整数。',
       'settings.error.invalid-persona': '人格提示词太长了（最多 10000 字）。',
       'settings.error.generic': '保存失败，请检查设置后再试一次。',
+      'photo.group': '看过的照片',
+      'photo.open': '打开照片原图',
+      'photo.alt': '大肥鱼看过的照片：{name}',
       'duration.soon': '马上',
       'duration.seconds': '{n} 秒',
       'duration.minutes': '{n} 分钟',
@@ -329,6 +334,7 @@ window.__ModuleLoader__.load({
       'kind.error': 'Error',
       'kind.auto-diary': 'Auto note',
       'kind.read-chats': 'Chat peek',
+      'kind.photo': 'Photo',
       'now.energyBadge': 'Energy {energy}/100',
       'now.energyRest': 'Energy 0 · still sleeping',
       'now.energyRestSub': 'No autonomous wake-ups; send a message and she will get sleepy right after replying.',
@@ -367,11 +373,11 @@ window.__ModuleLoader__.load({
       'settings.activity.read-dsh-chats.label': 'Read the boss DSH chats',
       'settings.activity.read-dsh-chats.desc': 'Peek at the latest 1–5 chat messages; only once per wake, and it makes her sleepy.',
       'settings.activity.view-photos.label': 'Browse the photo library',
-      'settings.activity.view-photos.desc': 'Pick random photos from the boss photo library to look at.',
+      'settings.activity.view-photos.desc': 'Pick random photos from the boss photo library to look at; viewed addresses are recorded and previewed in the fish corner.',
       'settings.activity.journal.label': 'Write musings / add notebook notes',
       'settings.activity.journal.desc': 'Voluntarily write her own notes. Reading memory at wake-up and the bedtime summary from fish_finish_activity are not affected.',
       'settings.activity.contact-boss.label': 'Reach out to the boss / share',
-      'settings.activity.contact-boss.desc': 'Send a message or share through the QQ phone. Direct replies to the boss are unaffected, and messages are still blocked while the boss is working.',
+      'settings.activity.contact-boss.desc': 'Send messages, shares or photos through the QQ phone. Direct replies to the boss are unaffected, and messages are still blocked while the boss is working.',
       'settings.activity.explore.label': 'Other little explorations',
       'settings.activity.explore.desc': 'Web research and local file reading (web_search, web_fetch, read, glob, grep). When off, these tools are not loaded on her next wake.',
       'settings.restNote': 'Resting, daydreaming, bedtime notes and sleeping are always allowed and need no switch.',
@@ -386,6 +392,9 @@ window.__ModuleLoader__.load({
       'settings.error.invalid-energy': 'Energy must be an integer from 0 to 100.',
       'settings.error.invalid-persona': 'The persona prompt is too long (maximum 10000 characters).',
       'settings.error.generic': 'Could not save. Check the settings and try again.',
+      'photo.group': 'Viewed photos',
+      'photo.open': 'Open original photo',
+      'photo.alt': 'A photo viewed by the fish: {name}',
       'duration.soon': 'any moment',
       'duration.seconds': '{n}s',
       'duration.minutes': '{n} min',
@@ -788,7 +797,7 @@ window.__ModuleLoader__.load({
         box-sizing: content-box;
         content: '';
       }
-      .fish-ui-event[data-kind='diary']::before, .fish-ui-event[data-kind='message']::before, .fish-ui-event[data-kind='sleep']::before, .fish-ui-event[data-kind='read-chats']::before { background: var(--dsw-alias-brand-primary); }
+      .fish-ui-event[data-kind='diary']::before, .fish-ui-event[data-kind='message']::before, .fish-ui-event[data-kind='sleep']::before, .fish-ui-event[data-kind='read-chats']::before, .fish-ui-event[data-kind='photo']::before { background: var(--dsw-alias-brand-primary); }
       .fish-ui-event[data-kind='wake']::before, .fish-ui-event[data-kind='chat']::before { background: var(--dsw-alias-state-success-primary); }
       .fish-ui-event[data-kind='alarm']::before, .fish-ui-event[data-kind='interrupted']::before { background: var(--dsw-alias-state-warn-primary); }
       .fish-ui-event[data-kind='error']::before, .fish-ui-event[data-kind='message-failed']::before { background: var(--dsw-alias-state-error-primary); }
@@ -803,6 +812,44 @@ window.__ModuleLoader__.load({
         line-height: 1.7;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
+      }
+      .fish-ui-photo-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 10px;
+      }
+      .fish-ui-photo-link {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        width: 128px;
+        min-width: 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11px;
+        line-height: 1.45;
+        text-decoration: none;
+      }
+      .fish-ui-photo-thumb {
+        display: block;
+        width: 128px;
+        height: 96px;
+        border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 10px;
+        background: var(--dsw-alias-bg-layer-2);
+        object-fit: cover;
+      }
+      .fish-ui-photo-link:hover .fish-ui-photo-thumb { border-color: var(--dsw-alias-border-l2); }
+      .fish-ui-photo-link:focus-visible {
+        outline: 2px solid var(--dsw-alias-brand-primary);
+        outline-offset: 2px;
+        border-radius: 10px;
+      }
+      .fish-ui-photo-link[data-broken='true'] .fish-ui-photo-thumb { display: none; }
+      .fish-ui-photo-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .fish-ui-empty {
         display: flex;
@@ -1387,12 +1434,40 @@ window.__ModuleLoader__.load({
             }, h('dt', null, t(labelKey)), h('dd', null, value))))));
     }
 
+    function PhotoStrip({ paths, t }) {
+      const list = Array.isArray(paths)
+        ? paths.filter((item) => typeof item === 'string' && item.trim() !== '')
+        : [];
+      if (list.length === 0) return null;
+      return h('div', { className: 'fish-ui-photo-strip', role: 'group', 'aria-label': t('photo.group') },
+        list.map((photoPath, index) => {
+          const src = `${PHOTO_ROUTE}?path=${encodeURIComponent(photoPath)}`;
+          const name = photoPath.split('/').filter(Boolean).pop() || photoPath;
+          return h('a', {
+            key: `${photoPath}-${index}`, className: 'fish-ui-photo-link',
+            href: src, target: '_blank', rel: 'noopener noreferrer',
+            title: `${t('photo.open')} · ${photoPath}`,
+            'aria-label': t('photo.alt', { name }),
+          },
+          h('img', {
+            className: 'fish-ui-photo-thumb', src, alt: t('photo.alt', { name }), loading: 'lazy',
+            onError: (event) => {
+              const image = event.currentTarget;
+              image.style.display = 'none';
+              if (image.parentElement) image.parentElement.setAttribute('data-broken', 'true');
+            },
+          }),
+          h('span', { className: 'fish-ui-photo-name' }, name));
+        }));
+    }
+
     function DiaryEntry({ entry, t }) {
       return h('article', { className: 'fish-ui-diary-entry' },
         h('div', { className: 'fish-ui-diary-head' },
           h('h4', { className: 'fish-ui-diary-title' }, entry.title),
           h('time', { className: 'fish-ui-diary-time' }, entry.timeText)),
-        entry.summary ? h('p', { className: 'fish-ui-diary-text' }, entry.summary) : null);
+        entry.summary ? h('p', { className: 'fish-ui-diary-text' }, entry.summary) : null,
+        h(PhotoStrip, { paths: entry.photos, t }));
     }
 
     function EmptyBlock({ title, hint }) {
@@ -1479,6 +1554,9 @@ window.__ModuleLoader__.load({
             group.items.map((item, index) => {
               const kindKey = `kind.${item.kind}`;
               const kindLabel = t(kindKey) === kindKey ? item.kind : t(kindKey);
+              const photoPaths = Array.isArray(item.photos) && item.photos.length > 0
+                ? item.photos
+                : item.kind === 'photo' && typeof item.detail === 'string' ? [item.detail] : [];
               return h('div', {
                 className: 'fish-ui-event', 'data-kind': item.kind, key: `${group.key}-${index}`,
               },
@@ -1486,7 +1564,8 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'fish-ui-event-kind' }, kindLabel),
                 h('time', { className: 'fish-ui-event-time' }, formatClock(item.at, localeId, tz))),
               h('h4', { className: 'fish-ui-event-title' }, item.title),
-              item.detail ? h('p', { className: 'fish-ui-event-detail' }, item.detail) : null);
+              item.detail ? h('p', { className: 'fish-ui-event-detail' }, item.detail) : null,
+              h(PhotoStrip, { paths: photoPaths, t }));
       })))));
     }
 

@@ -3,7 +3,15 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { collectMediaFiles, mediaKindOf, pickMedia } from '../lib/photos.js'
+import {
+  appendPhotoPaths,
+  collectMediaFiles,
+  extractPhotoPaths,
+  isKnownPhotoPath,
+  mediaKindOf,
+  pickMedia,
+  resolvePreviewImage,
+} from '../lib/photos.js'
 
 async function fixture() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-photos-'))
@@ -52,4 +60,47 @@ test('pickMedia filters by kind and never returns more than the available count'
 
 test('missing photo roots yield an empty pick rather than throwing', async () => {
   assert.deepEqual(await pickMedia({ roots: ['/path/that/does/not/exist'], count: 3 }), [])
+})
+
+test('appendPhotoPaths adds viewed photo addresses to the bedtime summary without repeating them', () => {
+  const pathA = '/Users/example/Pictures/Photos Library.photoslibrary/originals/00/a.jpeg'
+  const pathB = '/Users/example/Pictures/trip/b.png'
+  const summary = '看到一只很圆的猫。'
+  const withPhotos = appendPhotoPaths(summary, [pathA, pathB, pathA])
+  assert.match(withPhotos, /^看到一只很圆的猫。\n\n看过的照片：\n- /u)
+  assert.equal(withPhotos.split(pathA).length - 1, 1)
+  assert.equal(withPhotos.split(pathB).length - 1, 1)
+  assert.equal(appendPhotoPaths(withPhotos, [pathA]), withPhotos, 'existing paths are not repeated')
+  assert.equal(appendPhotoPaths('', [pathA]), `看过的照片：\n- ${pathA}`)
+  assert.equal(appendPhotoPaths('没有照片。', []), '没有照片。')
+})
+
+test('extractPhotoPaths reads paths with spaces from standalone list lines', () => {
+  const withSpaces = '/Users/example/Pictures/Photos Library.photoslibrary/originals/00/orig.jpeg'
+  const text = `看过的照片：\n- ${withSpaces}\n* /tmp/shot.png\n刚才提到的 /tmp/inline.jpg 不算单独一行。\n- /tmp/not-an-image.txt`
+  assert.deepEqual(extractPhotoPaths(text), [withSpaces, '/tmp/shot.png'])
+})
+
+test('resolvePreviewImage only serves known photo roots after realpath checks', async () => {
+  const dir = await fixture()
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-photos-outside-'))
+  await fs.writeFile(path.join(outside, 'secret.jpeg'), 'secret')
+  await fs.writeFile(path.join(dir, 'trip', 'not-image.txt'), 'x')
+  try {
+    const good = await resolvePreviewImage({ filePath: path.join(dir, 'Photos Library.photoslibrary', 'originals', '00', 'orig.jpeg'), roots: [dir] })
+    assert.equal(good.ok, true)
+    assert.equal(good.contentType, 'image/jpeg')
+    const png = await resolvePreviewImage({ filePath: path.join(dir, 'trip', 'b.png'), roots: [dir] })
+    assert.equal(png.ok, true)
+    assert.equal(png.contentType, 'image/png')
+    assert.equal((await resolvePreviewImage({ filePath: path.join(outside, 'secret.jpeg'), roots: [dir] })).status, 403)
+    assert.equal((await resolvePreviewImage({ filePath: path.join(dir, 'trip', 'not-image.txt'), roots: [dir] })).status, 415)
+    assert.equal((await resolvePreviewImage({ filePath: path.join(dir, 'trip', 'missing.jpeg'), roots: [dir] })).status, 404)
+    assert.equal(isKnownPhotoPath(path.join(dir, 'trip', 'b.png'), [dir]), true)
+    assert.equal(isKnownPhotoPath(path.join(dir, 'trip', 'clip.mov'), [dir]), false)
+    assert.equal(isKnownPhotoPath(path.join(outside, 'secret.jpeg'), [dir]), false)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(outside, { recursive: true, force: true })
+  }
 })

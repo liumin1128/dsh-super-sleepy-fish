@@ -9,6 +9,7 @@ import { getZonedParts } from '../lib/time.js'
 
 const TZ = 'Asia/Shanghai'
 const SAFE_INHERITED = ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'skill']
+const QQ_AGENT_INHERITED = [...SAFE_INHERITED, 'qqbot_send_file']
 const ALL_INHERITED = [
   ...SAFE_INHERITED,
   'cua_run_code',
@@ -384,7 +385,7 @@ test('contactBoss resumes the QQBot session, relays the draft, and reserves proa
     assert.match(qqAgent.records.relayMessages[0], /老大，我今天看到一只很像你的猫/u)
     assert.ok(qqAgent.records.tools.has('fish_go_to_sleep'))
     assert.ok(!qqAgent.records.tools.has('fish_finish_activity'))
-    assert.deepEqual(qqAgent.records.restrictions.find((filter) => Array.isArray(filter.allow))?.allow, SAFE_INHERITED)
+    assert.deepEqual(qqAgent.records.restrictions.find((filter) => Array.isArray(filter.allow))?.allow, QQ_AGENT_INHERITED)
     assert.equal(h.runtime.life.state.proactiveCount, 1)
     assert.match(await h.runtime.notebook.read(), /给老大发了条手机消息/u)
 
@@ -785,5 +786,131 @@ test('runtime at energy 0 sleeps instead of opening an autonomous wake cycle', a
     assert.equal(overview.state.idleSleepDelayMinutes, 0)
   } finally {
     await h.runtime.dispose()
+  }
+})
+
+test('a viewed photo is tracked with its full path, appended to the notebook, and served for preview', async () => {
+  const photoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-photo-live-'))
+  const photoPath = path.join(photoDir, '一张 有空格的照片.jpg')
+  await fs.writeFile(photoPath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  let entered
+  const started = new Promise((resolve) => { entered = resolve })
+  const scenario = async (_agent, message, tools) => {
+    if (!textOf(message).startsWith('【醒来了】')) return
+    entered()
+    await gate
+    await tools.get('fish_finish_activity').execute({ summary: '看到一张很好看的照片。' }, { signal: new AbortController().signal })
+  }
+  const h = await makeHarness({ scenario, config: { photoRoots: [photoDir] } })
+  try {
+    await started
+    assert.ok(h.created[0].agent.records.tools.has('fish_send_photo'))
+    const active = h.runtime.activeCycle
+    assert.ok(active)
+    assert.equal(active.photoViews.size, 0)
+    const event = {
+      type: 'tool/call', time: Date.now(), data: { name: 'read_image', arguments: JSON.stringify({ file_path: photoPath }) },
+    }
+    h.ctx.emit('session/event', { header: { id: active.sessionId } }, event)
+    h.ctx.emit('session/event', { header: { id: active.sessionId } }, event)
+    await waitFor(async () => (await h.runtime.history.read(50)).some((entry) => entry.type === 'photo'))
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    const photoEvents = (await h.runtime.history.read(50)).filter((entry) => entry.type === 'photo')
+    assert.equal(photoEvents.length, 1, 'the same photo read twice is recorded once per wake')
+    assert.equal(photoEvents[0].detail, photoPath)
+    release()
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    const notebook = await h.runtime.notebook.read()
+    assert.match(notebook, /看到一张很好看的照片/u)
+    assert.ok(notebook.includes(photoPath))
+    assert.match(notebook, /看过的照片：/u)
+    const overview = await h.runtime.getOverview()
+    const lastDiary = overview.notebook.diary.at(-1)
+    assert.ok(lastDiary.photos.includes(photoPath))
+    const diaryEvent = overview.history.timeline.find((entry) => entry.kind === 'diary')
+    assert.ok(diaryEvent.photos.includes(photoPath))
+    const photoEvent = overview.history.timeline.find((entry) => entry.kind === 'photo')
+    assert.deepEqual(photoEvent.photos, [photoPath])
+
+    const allowed = settingsResponse()
+    await h.runtime.handlePhotoRequest({
+      method: 'GET', url: `/super-sleepy-fish/api/photo?path=${encodeURIComponent(photoPath)}`,
+    }, allowed)
+    assert.equal(allowed.statusCode, 200)
+    assert.equal(allowed.headers['content-type'], 'image/jpeg')
+    assert.equal(allowed.headers['cache-control'], 'private, max-age=60')
+    assert.deepEqual(Buffer.from(allowed.body), Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+
+    const forbidden = settingsResponse()
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-photo-outside-'))
+    try {
+      const outsideFile = path.join(outside, 'secret.jpeg')
+      await fs.writeFile(outsideFile, 'secret')
+      await h.runtime.handlePhotoRequest({
+        method: 'GET', url: `/super-sleepy-fish/api/photo?path=${encodeURIComponent(outsideFile)}`,
+      }, forbidden)
+      assert.equal(forbidden.statusCode, 403)
+      const wrongMethod = settingsResponse()
+      await h.runtime.handlePhotoRequest({ method: 'POST', url: '/super-sleepy-fish/api/photo' }, wrongMethod)
+      assert.equal(wrongMethod.statusCode, 405)
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true })
+    }
+  } finally {
+    await h.runtime.dispose()
+    await fs.rm(photoDir, { recursive: true, force: true })
+  }
+})
+
+test('sendPhotosToBoss stages viewed photos for QQ, respects limits, and cleans up', async () => {
+  const photoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-photo-send-'))
+  const photoPath = path.join(photoDir, '圆滚滚的猫.jpg')
+  await fs.writeFile(photoPath, 'fake-jpg')
+  const prefs = { sessionIds: { 'qqbot:123:c2c:BOSS': 'session-qq' } }
+  let relayPrompt = ''
+  const relayScenario = async (_agent, message) => {
+    const text = textOf(message)
+    if (text.startsWith('【大肥鱼的手机照片草稿】')) relayPrompt = text
+  }
+  const h = await makeHarness({
+    scenario: relayScenario,
+    prefs,
+    config: { photoRoots: [photoDir], energy: 0 },
+  })
+  try {
+    await waitFor(() => h.runtime.life.getStatus().phase === 'sleeping')
+    h.runtime.photoStagingDir = path.join(h.dir, 'qq-media')
+
+    const wrongPhoto = await h.runtime.sendPhotosToBoss([photoPath], '没看过', { allowedPaths: [] })
+    assert.equal(wrongPhoto.ok, false)
+    assert.match(wrongPhoto.error, /只能发送这次清醒里/u)
+    assert.equal(h.runtime.life.state.proactiveCount ?? 0, 0)
+
+    const sent = await h.runtime.sendPhotosToBoss([photoPath], '老大，这张像你睡觉的样子。', { allowedPaths: [photoPath] })
+    assert.equal(sent.ok, true, JSON.stringify(sent))
+    assert.equal(sent.state, 'handed_off')
+    assert.equal(h.resumeCalls.length, 1)
+    const qqAgent = h.live.get('session-qq')
+    assert.ok(qqAgent)
+    assert.equal(qqAgent.records.restrictions.find((filter) => Array.isArray(filter.allow))?.allow.includes('qqbot_send_file'), true)
+    assert.match(relayPrompt, /大肥鱼的手机照片草稿/u)
+    assert.match(relayPrompt, /qqbot_send_file/u)
+    assert.match(relayPrompt, /老大，这张像你睡觉的样子。/u)
+    assert.match(relayPrompt, /fish-[0-9a-f-]+-圆滚滚的猫\.jpg/u)
+    assert.equal(h.runtime.life.state.proactiveCount, 1)
+    assert.deepEqual(await fs.readdir(h.runtime.photoStagingDir), [], 'staged copies are removed after the QQ relay finishes')
+    const history = await h.runtime.history.read(30)
+    assert.ok(history.some((entry) => entry.type === 'message' && entry.title === '给老大发了照片'))
+
+    await h.runtime.settingsStore.savePatch({ activities: { 'contact-boss': false } })
+    const disabled = await h.runtime.sendPhotosToBoss([photoPath], '', { allowedPaths: [photoPath] })
+    assert.equal(disabled.ok, false)
+    assert.match(disabled.error, /关掉了/u)
+    assert.equal(h.runtime.life.state.proactiveCount, 1, 'a blocked photo send must not consume quota')
+  } finally {
+    await h.runtime.dispose()
+    await fs.rm(photoDir, { recursive: true, force: true })
   }
 })

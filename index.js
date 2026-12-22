@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { normalizeConfig } from './lib/config.js'
 import { Notebook, parseNotebookSections } from './lib/notebook.js'
@@ -17,12 +18,13 @@ import { formatDuration, formatLocal, zonedDayKey } from './lib/time.js'
 import { buildFishPrompt, buildWakeNudge, FISH_PRESET_ID, FISH_TITLE } from './lib/persona.js'
 import { buildFishTools } from './lib/fish-tools.js'
 import {
+  buildPhotoRelayPrompt,
   buildRelayPrompt,
   countBossPhoneCandidates,
   readPhonePrefsSync,
   resolveBossPhone,
 } from './lib/phone.js'
-import { pickMedia } from './lib/photos.js'
+import { appendPhotoPaths, isKnownPhotoPath, mediaKindOf, pickMedia, resolvePreviewImage } from './lib/photos.js'
 import { formatBilibiliResults, searchBilibili } from './lib/bilibili.js'
 import { createBossActivityDetector, describeBossActivity } from './lib/boss-activity.js'
 import { collectRecentBossChats, formatBossChatsText } from './lib/boss-chats.js'
@@ -36,6 +38,7 @@ export const inject = ['agents', 'tools', 'systemPrompt']
 const TIMEOUT = Symbol('timeout')
 const OVERVIEW_ROUTE = '/super-sleepy-fish/api/overview'
 const SETTINGS_ROUTE = '/super-sleepy-fish/api/settings'
+const PHOTO_ROUTE = '/super-sleepy-fish/api/photo'
 const FISH_SAFE_INHERITED = [
   'read',
   'read_image',
@@ -52,8 +55,11 @@ const EXPLORE_INHERITED = new Set(['read', 'glob', 'grep', 'web_search', 'web_fe
  * so prune only names the registry explicitly reports as unknown. Own fish
  * tools live in the agent's own layer and are unaffected by this mask.
  */
-function installInheritedAllowlist(context, activities = {}) {
+function installInheritedAllowlist(context, activities = {}, extraAllow = []) {
   let allow = FISH_SAFE_INHERITED.filter((name) => activities.explore !== false || !EXPLORE_INHERITED.has(name))
+  for (const name of extraAllow) {
+    if (typeof name === 'string' && name !== '' && !allow.includes(name)) allow.push(name)
+  }
   for (;;) {
     try {
       return context.tools.restrict({ allow })
@@ -214,6 +220,8 @@ export class FishRuntime {
     this.commandDispose = null
     this.activeCycle = null
     this.cycleControl = null
+    this.chatPhotoViews = new Map()
+    this.photoStagingDir = path.join(process.env.QQBOT_DATA_DIR?.trim() || path.join(os.homedir(), '.dsh-qqbot'), 'media')
     this.phoneResumePromise = null
     this.phoneHandle = null
     this.internalRelayAgents = new Set()
@@ -237,6 +245,50 @@ export class FishRuntime {
   activityDisabledMessage(id) {
     const label = ACTIVITY_NAMES_ZH[id] ?? id
     return `老大把「${label}」这个活动关掉了，现在不能做这项活动。可以做别的，或者去写小记、睡觉。`
+  }
+
+  previewPhotoRoots() {
+    return [...this.config.photoRoots, path.join(this.config.dataDir, 'headless')]
+  }
+
+  async notePhotoView(sessionId, filePath, at = Date.now()) {
+    if (typeof sessionId !== 'string' || typeof filePath !== 'string' || filePath.trim() === '') return false
+    const abs = path.resolve(filePath.trim())
+    if (!isKnownPhotoPath(abs, this.previewPhotoRoots())) return false
+    if (this.activeCycle && this.activeCycle.sessionId === sessionId) {
+      if (!(this.activeCycle.photoViews instanceof Set)) this.activeCycle.photoViews = new Set()
+      if (this.activeCycle.photoViews.has(abs)) return false
+      this.activeCycle.photoViews.add(abs)
+      await this.recordHistory('photo', '看了一张照片', abs, at)
+      return true
+    }
+    if (this.isFishChatSessionId(sessionId)) {
+      let seen = this.chatPhotoViews.get(sessionId)
+      if (!seen) {
+        seen = new Set()
+        this.chatPhotoViews.set(sessionId, seen)
+      }
+      if (seen.has(abs)) return false
+      seen.add(abs)
+      await this.recordHistory('photo', '看了一张照片', abs, at)
+      return true
+    }
+    return false
+  }
+
+  consumeChatPhotoViews(sessionId) {
+    const seen = this.chatPhotoViews.get(sessionId)
+    if (!seen) return []
+    this.chatPhotoViews.delete(sessionId)
+    return [...seen]
+  }
+
+  getPhotoViewPaths(sessionId) {
+    if (this.activeCycle && this.activeCycle.sessionId === sessionId && this.activeCycle.photoViews instanceof Set) {
+      return [...this.activeCycle.photoViews]
+    }
+    const seen = this.chatPhotoViews.get(sessionId)
+    return seen ? [...seen] : []
   }
 
   bossPhone() {
@@ -279,6 +331,7 @@ export class FishRuntime {
     this.installCommand()
     this.installOverviewRoute()
     this.installSettingsRoute()
+    this.installPhotoRoute()
     for (const agent of this.ctx.agents.list()) this.tryAdoptAgent(agent)
     this.tickTimer = setInterval(() => {
       void this.life.tick().catch((error) => this.logger.warn(`life tick failed: ${error?.message ?? String(error)}`))
@@ -324,14 +377,27 @@ export class FishRuntime {
       const agent = payload?.agent
       if (!agent) return
       this.disposeAdoption(agent.id, agent)
+      this.chatPhotoViews.delete(agent.id)
       if (this.phoneHandle?.agent === agent) this.phoneHandle = null
       if (this.activeCycle?.agent === agent) this.activeCycle.cancelReason ??= 'agent-disposed'
     })
     on('session/event', (session, event) => {
-      if (event?.type !== 'user/message') return
-      if (event?.data?.source?.kind !== 'user') return
       const sessionId = session?.header?.id ?? session?.id
       if (sessionId === undefined) return
+      if (event?.type === 'tool/call') {
+        if (event?.data?.name !== 'read_image') return
+        let args = event.data.arguments
+        if (typeof args === 'string') {
+          try { args = JSON.parse(args) } catch { args = null }
+        }
+        const filePath = args?.file_path ?? args?.path
+        if (typeof filePath !== 'string' || filePath.trim() === '') return
+        void this.notePhotoView(sessionId, filePath, Number.isFinite(event.time) ? event.time : Date.now())
+          .catch((error) => this.logger.debug(`photo view tracking failed: ${error?.message ?? String(error)}`))
+        return
+      }
+      if (event?.type !== 'user/message') return
+      if (event?.data?.source?.kind !== 'user') return
       if (!this.isFishChatSessionId(sessionId)) return
       const agent = this.ctx.agents.get(sessionId)
       if (agent) this.tryAdoptAgent(agent)
@@ -455,7 +521,12 @@ export class FishRuntime {
       if (typeof promptDispose === 'function') disposers.push(promptDispose)
       if (typeof context.tools.restrict === 'function') {
         try {
-          const restrictDispose = installInheritedAllowlist(context, this.currentSettings().activities)
+          const isBossPhoneAgent = this.bossPhone()?.sessionId === agent.id
+          const restrictDispose = installInheritedAllowlist(
+            context,
+            this.currentSettings().activities,
+            isBossPhoneAgent ? ['qqbot_send_file'] : [],
+          )
           if (typeof restrictDispose === 'function') disposers.push(restrictDispose)
         } catch (error) {
           this.logger.warn(`could not hide unrelated tools from fish agent: ${error?.message ?? String(error)}`)
@@ -552,7 +623,8 @@ export class FishRuntime {
         const summary = last !== ''
           ? `（这次清醒被${label}打断，自动记下最后的话）\n\n${last.slice(0, 2000)}`
           : `这次清醒被${label}打断了，还没来得及留下什么。`
-        await this.notebook.appendLifeEntry({ title: '被打断的小记', summary, at: Date.now() })
+        const photoPaths = this.activeCycle?.photoViews instanceof Set ? [...this.activeCycle.photoViews] : []
+        await this.notebook.appendLifeEntry({ title: '被打断的小记', summary: appendPhotoPaths(summary, photoPaths), at: Date.now() })
       } catch (error) {
         brief = brief ?? `被${label}打断`
         this.logger.warn(`could not record interrupted wake cycle: ${error?.message ?? String(error)}`)
@@ -591,6 +663,7 @@ export class FishRuntime {
         title,
         finished: null,
         cancelReason: control.cancelReason,
+        photoViews: new Set(),
       }
       if (control.cancelReason) {
         await noteInterruption(control.cancelReason)
@@ -627,7 +700,8 @@ export class FishRuntime {
       const summary = lastText !== ''
         ? `（没有等到 fish_finish_activity，自动记下最后的话）\n\n${lastText.slice(0, 2500)}`
         : '这次醒来只是发了会儿呆，然后就困了。'
-      await this.notebook.appendLifeEntry({ title: '醒来小记（自动记录）', summary, at: Date.now() })
+      const autoPhotoPaths = this.activeCycle?.photoViews instanceof Set ? [...this.activeCycle.photoViews] : []
+      await this.notebook.appendLifeEntry({ title: '醒来小记（自动记录）', summary: appendPhotoPaths(summary, autoPhotoPaths), at: Date.now() })
       await this.recordHistory('auto-diary', '没来得及写小记', '这次醒来结束时，自动记下了最后的话。', Date.now())
       return { status: 'no_finish' }
     } catch (error) {
@@ -642,9 +716,10 @@ export class FishRuntime {
       const message = error instanceof Error ? error.message : String(error)
       this.logger.warn(`autonomous wake cycle failed: ${error instanceof Error ? error.stack ?? message : message}`)
       try {
+        const failedPhotoPaths = this.activeCycle?.photoViews instanceof Set ? [...this.activeCycle.photoViews] : []
         await this.notebook.appendLifeEntry({
           title: '没睡醒的一页',
-          summary: `这次醒来时脑袋昏昏的，没能做成什么。\n\n（${message}）`,
+          summary: appendPhotoPaths(`这次醒来时脑袋昏昏的，没能做成什么。\n\n（${message}）`, failedPhotoPaths),
           at: Date.now(),
         })
       } catch {
@@ -1034,6 +1109,129 @@ export class FishRuntime {
     return { ok: true, state: 'handed_off', note: '消息已经交给 QQ 手机（QQBot）会话去发送了。' }
   }
 
+  async sendPhotosToBoss(paths, caption = '', { fromAgentId = null, allowedPaths = [] } = {}) {
+    const failed = (error) => ({ ok: false, state: 'failed', error })
+    if (!this.isActivityEnabled('contact-boss')) return failed(this.activityDisabledMessage('contact-boss'))
+    const text = String(caption ?? '').trim()
+    if (text.length > 600) return failed('附言有点长，挑一两句说就好（不超过 600 字）。')
+    if (!Array.isArray(paths)) return failed('要发送的照片路径必须是一个数组。')
+    const ordered = []
+    for (const item of paths) {
+      if (typeof item !== 'string' || item.trim() === '') continue
+      const abs = path.resolve(item.trim())
+      if (!ordered.includes(abs)) ordered.push(abs)
+    }
+    if (ordered.length === 0) return failed('要发送哪张照片呢？把这次看过的照片地址放进 photo_paths 里。')
+    if (ordered.length > 3) return failed('一次最多发 3 张照片，挑最喜欢的吧。')
+    const allowed = new Set((Array.isArray(allowedPaths) ? allowedPaths : [])
+      .filter((item) => typeof item === 'string' && item.trim() !== '')
+      .map((item) => path.resolve(item.trim())))
+    for (const abs of ordered) {
+      if (!allowed.has(abs)) {
+        return failed('只能发送这次清醒里用 read_image 看过的照片；先看一眼再发，或者换一张。')
+      }
+      if (mediaKindOf(abs) !== 'photo') return failed('只能发送照片文件（JPG、PNG、WebP 或 GIF）。')
+      try {
+        const stat = await fs.stat(abs)
+        if (!stat.isFile()) return failed(`这张照片找不到了：${path.basename(abs)}`)
+      } catch {
+        return failed(`这张照片找不到了：${path.basename(abs)}`)
+      }
+    }
+    const phone = this.bossPhone()
+    if (!phone) {
+      const prefs = readPhonePrefsSync(this.config.qqbotPrefsPath)
+      const count = countBossPhoneCandidates(prefs)
+      if (count > 1 && this.config.bossOpenId === '') {
+        return failed('手机里存了好几位老大的私聊，不知道要发给谁；请先在插件配置里填 bossOpenId。')
+      }
+      return failed('手机还没连上。请先在 DSH 里安装并绑定 QQBot（老大私聊），或检查 qqbotPrefsPath / bossOpenId 配置。')
+    }
+    if (fromAgentId !== null && fromAgentId === phone.sessionId) {
+      return failed('你现在就在和老大聊天，直接把照片发给他吧。')
+    }
+    if (this.config.respectBossFocus) {
+      const activity = await this.getBossActivity()
+      if (activity.canMessage !== true) {
+        return failed('老大正在用电脑工作（或现在看不清状态），先不要发照片打扰。把想分享的留着，下次老大不忙再说。')
+      }
+    }
+
+    // qqbot_send_file only trusts its media folder or the QQ agent cwd, so
+    // stage copies of the selected photos in QQBot's media root first.
+    const staged = []
+    try {
+      await fs.mkdir(this.photoStagingDir, { recursive: true })
+      for (const abs of ordered) {
+        const ext = path.extname(abs).toLowerCase() || '.jpg'
+        const stem = path.basename(abs, path.extname(abs)).replace(/[^\w.\-\u4e00-\u9fff]/gu, '_').slice(-70) || 'photo'
+        const dest = path.join(this.photoStagingDir, `fish-${randomUUID().slice(0, 8)}-${stem}${ext}`)
+        await fs.copyFile(abs, dest)
+        staged.push(dest)
+      }
+    } catch (error) {
+      await Promise.all(staged.map((file) => fs.rm(file, { force: true }).catch(() => {})))
+      return failed(`照片没准备好：${error instanceof Error ? error.message : String(error)}`)
+    }
+    const cleanup = async () => {
+      await Promise.all(staged.map((file) => fs.rm(file, { force: true }).catch(() => {})))
+    }
+    const now = Date.now()
+    const reservation = await this.life.reserveProactive(now)
+    if (!reservation.ok) {
+      await cleanup()
+      return failed(reservation.error)
+    }
+
+    let targetAgent
+    try {
+      targetAgent = await this.ensureBossAgent()
+    } catch (error) {
+      const messageError = error instanceof Error ? error.message : String(error)
+      await this.life.refundProactive(now)
+      await cleanup()
+      await this.recordHistory('message-failed', '照片没发出去', messageError, now)
+      return failed(`手机打不开：${messageError}`)
+    }
+    if (!targetAgent) {
+      await this.life.refundProactive(now)
+      await cleanup()
+      await this.recordHistory('message-failed', '照片没发出去', '还不知道老大的 QQ 手机', now)
+      return failed('还不认识老大的 QQ 手机，请先绑定 QQBot。')
+    }
+
+    const names = ordered.map((file) => path.basename(file)).join('、')
+    this.internalRelayAgents.add(targetAgent.id)
+    let finished
+    try {
+      targetAgent.followup(makeUserMessage(buildPhotoRelayPrompt(staged, text)))
+      finished = await waitAtMost(targetAgent.whenIdle(), this.config.phoneDeliveryTimeoutMs)
+    } catch (error) {
+      this.internalRelayAgents.delete(targetAgent.id)
+      await this.life.refundProactive(now)
+      await cleanup()
+      const messageError = error instanceof Error ? error.message : String(error)
+      await this.recordHistory('message-failed', '照片没发出去', messageError, now)
+      return failed(`手机没接住照片：${messageError}`)
+    }
+    if (finished === TIMEOUT) {
+      void Promise.resolve(targetAgent.whenIdle()).catch(() => {}).finally(async () => {
+        this.internalRelayAgents.delete(targetAgent.id)
+        await cleanup()
+      })
+      await this.recordHistory('message', '照片可能还在路上', text !== '' ? text.slice(0, 200) : names, now)
+      return {
+        ok: true,
+        state: 'queued',
+        note: '照片已经交给 QQ 手机（QQBot），可能还在发送或排队；先别重复发，这次主动联系额度已经算上了。',
+      }
+    }
+    this.internalRelayAgents.delete(targetAgent.id)
+    await cleanup()
+    await this.recordHistory('message', '给老大发了照片', text !== '' ? text.slice(0, 240) : names, now)
+    return { ok: true, state: 'handed_off', note: '照片已经交给 QQ 手机（QQBot）会话去发送了。' }
+  }
+
   async finishActivity(cycleId, args = {}) {
     const active = this.activeCycle
     if (!active || active.cycleId !== cycleId) {
@@ -1048,7 +1246,8 @@ export class FishRuntime {
 
     try {
       const title = String(args.title ?? '').trim().slice(0, 60) || '醒来的小记'
-      await this.notebook.appendLifeEntry({ title, summary, at: Date.now() })
+      const photoPaths = active.photoViews instanceof Set ? [...active.photoViews] : []
+      await this.notebook.appendLifeEntry({ title, summary: appendPhotoPaths(summary, photoPaths), at: Date.now() })
     } catch (error) {
       active.finished = null
       throw error
@@ -1243,6 +1442,62 @@ export class FishRuntime {
     sendJson(response, 405, { ok: false, error: 'method not allowed' })
   }
 
+  installPhotoRoute() {
+    if (typeof this.ctx.inject !== 'function') return
+    try {
+      this.ctx.inject(['webServer'], (scope) => {
+        const server = scope.get('webServer')
+        if (!server || typeof server.register !== 'function') return
+        scope.effect(() => server.register({
+          kind: 'exact',
+          path: PHOTO_ROUTE,
+          handler: (request, response) => { void this.handlePhotoRequest(request, response) },
+        }), 'super-sleepy-fish: photo preview route')
+      })
+    } catch (error) {
+      this.logger.warn(`could not install photo route: ${error?.message ?? String(error)}`)
+    }
+  }
+
+  async handlePhotoRequest(request, response) {
+    const method = String(request.method ?? 'GET').toUpperCase()
+    if (method !== 'GET') {
+      response.setHeader('Allow', 'GET')
+      sendJson(response, 405, { ok: false, error: 'method not allowed' })
+      return
+    }
+    try {
+      let filePath = ''
+      try {
+        const url = new URL(String(request.url ?? ''), 'http://127.0.0.1')
+        filePath = url.searchParams.get('path') ?? ''
+      } catch {
+        filePath = ''
+      }
+      const resolved = await resolvePreviewImage({ filePath, roots: this.previewPhotoRoots() })
+      if (!resolved.ok) {
+        sendJson(response, resolved.status, { ok: false, code: resolved.code, error: resolved.error })
+        return
+      }
+      let data
+      try {
+        data = await fs.readFile(resolved.realPath)
+      } catch {
+        sendJson(response, 404, { ok: false, code: 'not-found', error: '这张照片不存在，或者已经被移走了。' })
+        return
+      }
+      response.statusCode = 200
+      response.setHeader('Content-Type', resolved.contentType)
+      response.setHeader('Content-Length', String(data.length))
+      response.setHeader('Cache-Control', 'private, max-age=60')
+      response.setHeader('X-Content-Type-Options', 'nosniff')
+      response.end(data)
+    } catch (error) {
+      this.logger.warn(`photo preview request failed: ${error?.message ?? String(error)}`)
+      if (!response.headersSent) sendJson(response, 500, { ok: false, error: '无法读取这张照片。' })
+    }
+  }
+
   installOverviewRoute() {
     if (typeof this.ctx.inject !== 'function') return
     try {
@@ -1299,12 +1554,14 @@ export class FishRuntime {
         kind: 'diary',
         title: entry.title,
         detail: entry.summary,
+        ...(Array.isArray(entry.photos) && entry.photos.length > 0 ? { photos: entry.photos } : {}),
       })),
       ...events.map((entry) => ({
         at: entry.at,
         kind: entry.type,
         title: entry.title,
         detail: entry.detail,
+        ...(entry.type === 'photo' ? { photos: [entry.detail] } : {}),
       })),
     ].sort((a, b) => b.at - a.at).slice(0, 80)
 
