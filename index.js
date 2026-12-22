@@ -25,6 +25,7 @@ import {
   resolveBossPhone,
 } from './lib/phone.js'
 import { appendPhotoPaths, isKnownPhotoPath, mediaKindOf, pickMedia, resolvePreviewImage } from './lib/photos.js'
+import { ensureViewablePhoto, pickCameraPhotos, resolvePhotoSource } from './lib/camera-photos.js'
 import { formatBilibiliResults, searchBilibili } from './lib/bilibili.js'
 import { createBossActivityDetector, describeBossActivity } from './lib/boss-activity.js'
 import { collectRecentBossChats, formatBossChatsText } from './lib/boss-chats.js'
@@ -221,6 +222,8 @@ export class FishRuntime {
     this.activeCycle = null
     this.cycleControl = null
     this.chatPhotoViews = new Map()
+    this.cameraPhotoCache = new Map()
+    this.photoDerivedDir = path.join(this.config.dataDir, 'derived-photos')
     this.photoStagingDir = path.join(process.env.QQBOT_DATA_DIR?.trim() || path.join(os.homedir(), '.dsh-qqbot'), 'media')
     this.phoneResumePromise = null
     this.phoneHandle = null
@@ -248,12 +251,12 @@ export class FishRuntime {
   }
 
   previewPhotoRoots() {
-    return [...this.config.photoRoots, path.join(this.config.dataDir, 'headless')]
+    return [...this.config.photoRoots, path.join(this.config.dataDir, 'headless'), this.photoDerivedDir]
   }
 
   async notePhotoView(sessionId, filePath, at = Date.now()) {
     if (typeof sessionId !== 'string' || typeof filePath !== 'string' || filePath.trim() === '') return false
-    const abs = path.resolve(filePath.trim())
+    const abs = await resolvePhotoSource(path.resolve(filePath.trim()), this.photoDerivedDir)
     if (!isKnownPhotoPath(abs, this.previewPhotoRoots())) return false
     if (this.activeCycle && this.activeCycle.sessionId === sessionId) {
       if (!(this.activeCycle.photoViews instanceof Set)) this.activeCycle.photoViews = new Set()
@@ -789,23 +792,53 @@ export class FishRuntime {
   }
 
   async pickPhotos(args = {}) {
-    const kind = args.kind ?? 'any'
-    if (!['photo', 'video', 'any'].includes(kind)) throw new Error('kind 只能是 photo、video 或 any')
+    const kind = args.kind ?? 'photo'
+    if (!['photo', 'video'].includes(kind)) throw new Error('kind 只能是 photo（老大拍的照片）或 video')
     const maximum = kind === 'video' ? Math.min(3, this.config.maxPhotoPick) : Math.min(10, this.config.maxPhotoPick)
     const requested = args.count === undefined ? Math.min(3, maximum) : Number(args.count)
     if (!Number.isFinite(requested) || !Number.isInteger(requested) || requested < 1 || requested > maximum) {
       throw new Error(`这次最多只能挑 ${maximum} 个${kind === 'video' ? '视频' : '照片'}，至少挑 1 个`)
     }
-    const items = await pickMedia({ roots: this.config.photoRoots, kind, count: requested })
+    const items = kind === 'photo'
+      ? await pickCameraPhotos({
+        roots: this.config.photoRoots,
+        count: requested,
+        cache: this.cameraPhotoCache,
+        derivedDir: this.photoDerivedDir,
+      })
+      : (await pickMedia({ roots: this.config.photoRoots, kind: 'video', count: requested }))
+        .map((item) => ({ ...item, sourcePath: item.path, viewPath: item.path }))
     if (items.length === 0) {
-      return `图库里暂时没有找到可看的${kind === 'video' ? '视频' : kind === 'photo' ? '照片' : '照片或视频'}。\n查找位置：${this.config.photoRoots.join('、')}`
+      if (kind === 'photo') {
+        return `图库里暂时没有找到老大用相机拍的照片。\n只会挑带相机厂商和型号信息的 JPG / HEIC 照片；截图、保存的网图、没有相机信息的图片都不会混进来。\n查找位置：${this.config.photoRoots.join('、')}`
+      }
+      return `图库里暂时没有找到可看的视频。\n查找位置：${this.config.photoRoots.join('、')}`
     }
-    const lines = items.map((item, index) => `${index + 1}. [${item.kind === 'video' ? '视频' : '照片'}] ${item.path}`)
+    if (kind === 'video') {
+      const lines = items.map((item, index) => `${index + 1}. [视频] ${item.path}`)
+      return [
+        `从老大的图库里随机翻到了这 ${items.length} 个视频：`,
+        ...lines,
+        '',
+        '本地视频现在没有能偷看的播放器，别去打开老大的应用或系统播放器；选了视频就看看名字，不想看了就随时停下。',
+      ].join('\n')
+    }
+    const lines = []
+    items.forEach((item, index) => {
+      const camera = [item.make, item.model].filter(Boolean).join(' ')
+      if (item.viewPath && item.viewPath !== item.sourcePath) {
+        lines.push(`${index + 1}. [照片] ${item.viewPath}`)
+        lines.push(`   原图地址：${item.sourcePath}${camera !== '' ? `（${camera} 拍的）` : ''}`)
+      } else {
+        lines.push(`${index + 1}. [照片] ${item.path}${camera !== '' ? `（${camera} 拍的）` : ''}`)
+      }
+    })
     return [
-      `从老大的图库里随机翻到了这 ${items.length} 个：`,
+      `从老大用相机拍的 ${items.length} 张照片里随机翻到了这些（截图和保存的网图已经过滤掉）：`,
       ...lines,
       '',
-      '照片可以用 read_image 看。本地视频现在没有能偷看的播放器，别去打开老大的应用或系统播放器；选了视频就看看名字，不想看了就随时停下。',
+      '照片可以用 read_image 看；看过的原图地址会自动记进本次小记和历史记录，鱼窝里能预览。HEIC 照片显示的是转换后的 JPEG 查看副本，原图地址仍然会记下来。',
+      '如果特别喜欢其中一张、想让老大也看到，可以确认老大不忙后用 fish_send_photo 发给他（会占用主动联系额度）。',
     ].join('\n')
   }
 
@@ -1118,7 +1151,7 @@ export class FishRuntime {
     const ordered = []
     for (const item of paths) {
       if (typeof item !== 'string' || item.trim() === '') continue
-      const abs = path.resolve(item.trim())
+      const abs = await resolvePhotoSource(path.resolve(item.trim()), this.photoDerivedDir)
       if (!ordered.includes(abs)) ordered.push(abs)
     }
     if (ordered.length === 0) return failed('要发送哪张照片呢？把这次看过的照片地址放进 photo_paths 里。')
@@ -1163,10 +1196,11 @@ export class FishRuntime {
     try {
       await fs.mkdir(this.photoStagingDir, { recursive: true })
       for (const abs of ordered) {
-        const ext = path.extname(abs).toLowerCase() || '.jpg'
+        const viewable = await ensureViewablePhoto(abs, { derivedDir: this.photoDerivedDir })
+        const ext = path.extname(viewable).toLowerCase() || '.jpg'
         const stem = path.basename(abs, path.extname(abs)).replace(/[^\w.\-\u4e00-\u9fff]/gu, '_').slice(-70) || 'photo'
         const dest = path.join(this.photoStagingDir, `fish-${randomUUID().slice(0, 8)}-${stem}${ext}`)
-        await fs.copyFile(abs, dest)
+        await fs.copyFile(viewable, dest)
         staged.push(dest)
       }
     } catch (error) {
@@ -1479,15 +1513,27 @@ export class FishRuntime {
         sendJson(response, resolved.status, { ok: false, code: resolved.code, error: resolved.error })
         return
       }
+      let fileToRead = resolved.realPath
+      let contentType = resolved.contentType
+      if (contentType === 'image/heic' || contentType === 'image/heif') {
+        try {
+          fileToRead = await ensureViewablePhoto(resolved.realPath, { derivedDir: this.photoDerivedDir })
+          contentType = 'image/jpeg'
+        } catch (error) {
+          this.logger.debug(`HEIC preview conversion failed: ${error?.message ?? String(error)}`)
+          sendJson(response, 415, { ok: false, code: 'heic-conversion-failed', error: '这台机器暂时无法转换预览这张 HEIC 照片。' })
+          return
+        }
+      }
       let data
       try {
-        data = await fs.readFile(resolved.realPath)
+        data = await fs.readFile(fileToRead)
       } catch {
         sendJson(response, 404, { ok: false, code: 'not-found', error: '这张照片不存在，或者已经被移走了。' })
         return
       }
       response.statusCode = 200
-      response.setHeader('Content-Type', resolved.contentType)
+      response.setHeader('Content-Type', contentType)
       response.setHeader('Content-Length', String(data.length))
       response.setHeader('Cache-Control', 'private, max-age=60')
       response.setHeader('X-Content-Type-Options', 'nosniff')

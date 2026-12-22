@@ -46,7 +46,7 @@
 |---|---|
 | 看视频 | `fish_bilibili_search` 和 `fish_headless_watch` |
 | 翻老大的 DSH 聊天记录 | `fish_read_dsh_chats` |
-| 翻图库照片 | `fish_photos_pick`；实际用 `read_image` 看过的照片地址会自动写进小记和历史 |
+| 翻图库照片 | `fish_photos_pick`：只翻老大用相机拍的照片（排除截图和随手保存的网图）；实际用 `read_image` 看过的照片地址会自动写进小记和历史 |
 | 写随想 / 主动补记事本 | `fish_notebook_write`；醒来读记忆和 `fish_finish_activity` 的睡前小记不受影响 |
 | 主动找老大 / 分享 | `fish_contact_boss`、`fish_finish_activity.shareMessage` 以及 `fish_send_photo`；直接回复老大的聊天不受影响 |
 | 其它小探索 | `web_search` / `web_fetch` / `read` / `glob` / `grep`；关闭后这些工具在下一次醒来时不再加载 |
@@ -57,12 +57,13 @@
 
 - **固定睡眠**：每天 `01:00–09:00`。这段时间闹钟和自然醒都不会打断睡眠；到 `09:00` 才会醒。
 - **白天小睡**：一次自主清醒结束后会睡觉。可以由大肥鱼自己定闹钟（`fish_finish_activity` 或 `fish_set_alarm`），不定的就自然醒，基准范围 5～120 分钟（随设置页的精力值缩放）。
-- **醒来的小生活**：每次醒来都由生活引擎新建一个独立会话，只保留 `read` / `read_image` / `glob` / `grep` / `web_search` / `web_fetch` / `skill` 这些继承工具和鱼自己的工具。她先读共享记事本，再只读地看一眼老大在做什么，然后自己决定：用无头浏览器看 1～3 个视频片段、看老大最近的 1～5 条 DSH 聊天记录（看完就犯困）、翻图库照片、回顾记事本、适当关心老大，或者继续睡。
+- **醒来的小生活**：每次醒来都由生活引擎新建一个独立会话，只保留 `read` / `read_image` / `glob` / `grep` / `web_search` / `web_fetch` / `skill` 这些继承工具和鱼自己的工具。她先读共享记事本，再只读地看一眼老大在做什么，然后自己决定：用无头浏览器看 1～3 个视频片段、看老大最近的 1～5 条 DSH 聊天记录（看完就犯困）、翻老大用相机拍的照片、回顾记事本、适当关心老大，或者继续睡。
 - **不打扰老大**：醒来和发消息前会先用只读的 `fish_check_boss_activity` 感知当前状态：`working`（工作）、`watching_video`（看视频）、`leisure`（放松/音乐照片）、`away`（离开）或 `unknown`（看不清）。`working` / `unknown` 时不发消息打扰；看视频时可以拿同一个链接在无头浏览器里陪着看；`away` / `leisure` 时才适合说一句喝水、吃饭、休息的提醒。检测只读：不移动鼠标、不按键、不切窗口、不截图。
 - **无头浏览器看视频**：`fish_headless_watch` 使用独立的临时 Chrome/Chromium 无头配置（静音、无老大登录状态），打开 Bilibili 等视频网页的 1～3 个片段并截图；`fish_bilibili_search` 返回的链接可以直接交给它。也可以给一个搜索词，它先搜 B 站再打开第一个结果。它不会打开老大的浏览器或可见窗口。
 - **精力值**：默认 30；可在设置页调到 0～100。它直接影响生活节奏：越高越不容易困、单次独处更久、聊天后清醒更久、自然小睡更短；0 时不会自主醒来，只有消息能叫醒她，回复完就会睡。所有换算在设置页里实时显示。
 - **翻 DSH 聊天记录**：新增的 `fish_read_dsh_chats` 活动从 DSH 的会话服务读取老大最近自己发的消息（和对方最后的回复），最多看 1～5 条；每次清醒只能调用一次，看完就不能再做别的活动，要马上写小记、调用 `fish_finish_activity` 去睡。鱼自己的独处会话、子代理/分叉会话和其他非老大消息会被过滤掉。
-- **照片地址与预览**：每次大肥鱼实际用 `read_image` 看过一张图库照片（或无头浏览器截图），会立刻写一条带完整地址的「照片」历史记录；醒来结束时，看过的照片地址还会自动附在记事本小记末尾（鱼自己已经写了地址就不重复）。鱼窝的历史页和记事本页会显示缩略图，点开通过需要登录的同源接口 `/super-sleepy-fish/api/photo` 看原图；只会提供 `photoRoots` 和 `headless/` 目录里的 JPG / PNG / WebP / GIF 照片，不提供任意本地文件。所以不会再出现“她说的是哪张照片”对不上的情况。
+- **照片地址与预览**：每次大肥鱼实际用 `read_image` 看过一张图库照片（或无头浏览器截图），会立刻写一条带完整地址的「照片」历史记录；醒来结束时，看过的照片地址还会自动附在记事本小记末尾（鱼自己已经写了地址就不重复）。鱼窝的历史页和记事本页会显示缩略图，点开通过需要登录的同源接口 `/super-sleepy-fish/api/photo` 看原图；只会提供 `photoRoots`、`headless/` 和 `derived-photos/` 里的图片，不提供任意本地文件。所以不会再出现“她说的是哪张照片”对不上的情况。
+- **只翻老大拍的照片**：`fish_photos_pick` 默认只挑相机拍的照片：对 `photoRoots` 里的 JPG / HEIC 原图读取 macOS `sips` 的相机厂商和型号，只有同时带 `make` 和 `model` 的才会被选中；PNG 截图、无相机信息的网图/表情包、保存的截图都会被排除。iPhone 等设备拍的 HEIC 会用 `sips` 转成缓存 JPEG（最长边 1600px）供 `read_image` 查看和鱼窝预览，同时保留原图地址；转换缓存放在 `<dataDir>/derived-photos/`。视频仍可单独挑，最多 3 个。
 - **可选发照片给老大**：自主清醒时，鱼如果特别想让老大看到某张刚看过的照片，可以在确认老大不忙后调用 `fish_send_photo`，把这次看过的 1～3 张照片或一张照片发到 QQ 手机（可附一句简短附言）。它走已有的 QQBot 私聊；会占用一次主动联系额度并遵守冷却/每日上限，`working` / `unknown` 时会被拦下，关掉「主动找老大 / 分享」或手机未绑定也会失败。发送前会把照片临时复制到 QQBot 媒体目录供 `qqbot_send_file` 发送，交接完成后自动删除临时文件。
 - **共享记事本**：所有会话读同一个 `notebook.md`。它可以用 `fish_notebook_read` / `fish_notebook_write` 看和写；醒来/睡前也会自动把内容放进提示。记事本变长后，较早的「生活记录」会移到 `notebook-archive.md`，长期记忆保留在主文件。
 - **QQ 手机**：通过现有 QQBot 的私聊（c2c）会话工作。大肥鱼在自主清醒时可以用 `fish_contact_boss` 或 `fish_finish_activity.shareMessage` 发消息，也可以用 `fish_send_photo` 发这次看过的照片；收到老大的 QQ 消息会立即醒来陪聊。没有绑定 QQBot 时，手机相关工具会说明暂未接上，其他生活照常继续。
@@ -145,6 +146,7 @@ QQ 私聊绑定的是当前 Profile 里配置的 QQBot。插件只接管老大�
 - `history.jsonl`：界面「历史记录」里的生活事件流（记事本日记条目会实时合并展示，不重复写入这里）。
 - `settings.json`：设置页保存的全局人格提示词、精力值和自主活动开关。
 - `headless/`：无头浏览器看视频时截下的画面（最多 3 张/次），鱼可以用 `read_image` 看，之后可手动清理。
+- `derived-photos/`：HEIC 相机照片转出来的 JPEG 查看缓存（带原图地址 sidecar），用于 `read_image` 和鱼窝预览；可手动清理，下次需要会重新生成。
 - `workspace/`：自主清醒会话的工作目录。
 
 数据会去哪里（很重要）：
@@ -152,7 +154,7 @@ QQ 私聊绑定的是当前 Profile 里配置的 QQBot。插件只接管老大�
 - **模型提供方**：大肥鱼每次调用模型时，系统提示（包含记事本的最新内容、长期记忆和设置页里的全局人格提示词）、对话历史及工具结果都会发给当前配置的模型提供方（`modelProvider`/`model`，未配置则是 DSH 默认模型）。照片、无头浏览器截图、DSH 聊天记录摘录、电脑活动感知结果也会作为模型输入发给该提供方。默认的 DSH 模型路由不是本地模型。
 - **电脑活动感知**：`fish_check_boss_activity` 只调用本机只读接口：用 `ioreg` 读取 HID 空闲秒数，用 JXA/AppKit 读取最前台应用的名称、bundle id 和 pid；当前台是 Chrome / Safari 时再用 AppleScript 读取该浏览器当前标签页的 URL 和标题，用来判断是不是在视频网站。它不会截屏、读窗口内容、读输入内容、移动鼠标、按键或切换应用。**首次在 Chrome / Safari 前台时 macOS 可能会弹出自动化授权**；拒绝或读取失败时，该浏览器会被保守地当作 `working`（不重试、不打扰）。读取到的应用名/视频链接等元数据会发给模型。
 - **DSH 聊天记录**：`fish_read_dsh_chats` 通过 DSH 的 `sessionQuery.listSessions/readSession` 只读打开普通会话，过滤掉鱼自己的独处工作区/鱼 preset/种子/子代理/分叉会话；只提取 `source.kind = user` 的消息和之后最后一条助手文字，每条最多截取 600 字和 420 字；去掉思考块和工具调用。每次清醒最多读 1～5 条，只向历史记录写「看了几条」摘要，不写聊天正文。这些摘录会进入当次模型请求；聊天记录可能很敏感，请只在愿意让当前模型看到时使用。
-- **本机图库**：`fish_photos_pick` 只在本地随机挑路径，不带你填写的内容上网；真正「看」照片发生在 `read_image`，此时图片会进入模型输入。图库目录本身只从 `photoRoots` 读取。照片看过之后，完整本地地址会写入 `history.jsonl` 与 `notebook.md`，并随模型请求发给当前模型提供方；鱼窝通过需要 DSH 登录的 `/super-sleepy-fish/api/photo` 读取缩略图/原图，只允许 `photoRoots` 与 `headless/` 下的 JPG / PNG / WebP / GIF。
+- **本机图库**：`fish_photos_pick` 只在本地随机挑路径，不带你填写的内容上网；真正「看」照片发生在 `read_image`，此时图片会进入模型输入。图库目录本身只从 `photoRoots` 读取；相机判定要读本机 `sips` 的元数据（不上网）。照片看过之后，完整本地地址会写入 `history.jsonl` 与 `notebook.md`，并随模型请求发给当前模型提供方；鱼窝通过需要 DSH 登录的 `/super-sleepy-fish/api/photo` 读取缩略图/原图，只允许 `photoRoots`、`headless/` 与 `derived-photos/` 下的 JPG / PNG / WebP / GIF / HEIC（HEIC 由本机转换后返回 JPEG）。
 - **发照片**：`fish_send_photo` 会把选中的已看过照片临时复制到 QQBot 的媒体目录（默认 `~/.dsh-qqbot/media/`，遵循 `QQBOT_DATA_DIR`），由 QQ 会话里的 `qqbot_send_file` 发送；交接完成后（或排队超时后的回合真正结束）自动删除临时副本。照片本身会经 QQ 发给老大；QQBot 的最终送达回执不由本插件直接持有。
 - **Bilibili 与网页**：`fish_bilibili_search` 把搜索关键词发给 `api.bilibili.com` 的公开搜索接口；不读取老大的 B 站账号或插件保存的 Cookie。`fish_headless_watch` 会启动一个**独立、临时的无头 Chrome**（静音、用临时 profile、不共享老大的登录状态和 Cookie），访问视频网页和视频 CDN；页面文字、视频信息和截图也会作为模型输入，临时 profile 在结束后删除。
 - **QQ**：主动联系会把草稿或照片指令注入现有 QQBot 的老大私聊会话，让大肥鱼发出去，消息和照片因此经过 QQBot 到 QQ。QQBot 的投递回执不由本插件直接持有。
@@ -178,6 +180,7 @@ QQ 私聊绑定的是当前 Profile 里配置的 QQBot。插件只接管老大�
 - `lib/notebook.js`：Markdown 记事本、归档与搜索。
 - `lib/phone.js`：从 QQBot 持久化映射解析老大私聊、生成消息和照片的转发提示。
 - `lib/photos.js` / `lib/bilibili.js`：本地图库采样、照片地址记录、受控预览与 B 站公开搜索。
+- `lib/camera-photos.js`：相机照片识别（`sips` 的 make/model）、HEIC 转 JPEG 缓存与查看副本还原。
 - `lib/boss-activity.js`：只读的电脑活动感知与「是否适合搭话」策略。
 - `lib/boss-chats.js`：从 DSH 会话服务提取老大最近的聊天摘录与 1～5 条限制。
 - `lib/headless-watch.js`：隔离的无头 Chrome 视频观看、播放进度、页面信息和截图。
@@ -196,8 +199,8 @@ node --test test/*.test.mjs
 ## 已知限制
 
 - QQ 主动消息通过 QQBot 已绑定的私聊会话转发：Host 会把草稿注入该会话，让大肥鱼把它发出去。这会多出一个 QQBot 会话回合，且 QQBot 需要已绑定且可正常收发；多个私聊时需 `bossOpenId`。插件只能确认「已交给 QQBot 会话」，不能确认 QQ 平台最终送达；回合超时会返回 `queued` 状态（可能还在发送/排队），主动联系额度已占用，不会自动重试，请先别重复发。
-- 图库采样只认 JPEG / PNG / WebP / GIF 与 MOV / MP4 / M4V / WebM；HEIC 原图不直接支持。因为没有操作电脑的能力，本地视频只能看到名字和路径，看不了画面。
-- 照片地址是鱼实际调用 `read_image` 时自动记录到 `history.jsonl` 和小记末尾的；如果她只是挑出照片没看、看了图库以外的图片，或者某张照片被移走了，记录就不会有对应预览。预览只服务 `photoRoots` 和 `headless/` 内、单个不超过 30MB 的 JPG / PNG / WebP / GIF。
+- 相机照片判定依赖 macOS 的 `sips` 元数据：JPG / HEIC 同时有相机 Make 和 Model 才会被选中；保存的网图如果恰好保留了相机 EXIF 也可能被当作相机照片。非 macOS 或 `sips` 不可用时不会挑相机照片（不会退回到 PNG 截图或网图）。HEIC 转 JPEG 也需要 macOS 的 `sips`。
+- 除相机照片外，`read_image` 看过的无头浏览器截图也会被记为照片记录并可以预览。照片地址是鱼实际调用 `read_image` 时自动记录到 `history.jsonl` 和小记末尾的；如果她只是挑出照片没看、看了图库以外的图片，或者某张照片被移走了，记录就不会有对应预览。预览只服务 `photoRoots`、`headless/` 和 `derived-photos/` 内、单个不超过 30MB 的 JPG / PNG / WebP / GIF / HEIC。
 - 发照片只在自主清醒时可用（`fish_send_photo`）；需要已绑定的 QQBot 私聊、开着的「主动找老大 / 分享」开关和老大不在 working/unknown。它和普通主动消息共用 20 分钟冷却/每日额度，一次最多 3 张；QQ 会话必须额外允许 `qqbot_send_file` 才能由转发回合完成发送。
 - `fish_check_boss_activity` 只支持 macOS；其他平台、命令失败或无法读取时返回 `unknown`，按忙碌处理，不主动发消息。当前只能自动识别 Chrome / Safari 的视频标签页；其他浏览器或其他播放器通常只当作 `working`（安全但不陪看），已知视频播放器应用可识别为 `watching_video`。
 - B 站搜索使用公开接口，接口限流、网络状况和搜索结果由 B 站决定。无头看视频需要本机 Chrome / Chromium，页面可能需要登录或遇到风控，这时只返回页面截图/文字；不会替老大登录，也不使用老大的 Cookie。
