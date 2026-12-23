@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanHtml, formatBilibiliResults, searchBilibili } from '../lib/bilibili.js'
+import { cleanHtml, formatBilibiliResults, resetBilibiliSessionForTests, searchBilibili } from '../lib/bilibili.js'
 import { buildFishPrompt, buildWakeNudge } from '../lib/persona.js'
 import { normalizeConfig } from '../lib/config.js'
 
@@ -10,6 +10,7 @@ test('cleanHtml strips highlight tags and decodes common entities', () => {
 })
 
 test('searchBilibili maps public search results and sends only the query', async () => {
+  resetBilibiliSessionForTests()
   let requested
   const fakeFetch = async (url, init) => {
     requested = { url, init }
@@ -41,15 +42,86 @@ test('searchBilibili maps public search results and sends only the query', async
 })
 
 test('searchBilibili surfaces API errors and timeouts', async () => {
+  resetBilibiliSessionForTests()
   await assert.rejects(() => searchBilibili('', {}), /关键词/u)
   await assert.rejects(
-    () => searchBilibili('猫', { fetchImpl: async () => ({ ok: true, status: 200, async json() { return { code: -412, message: '请求被拦截' } } }) }),
+    () => searchBilibili('猫', { retryDelayMs: 0, fetchImpl: async () => ({ ok: true, status: 200, async json() { return { code: -412, message: '请求被拦截' } } }) }),
     /请求被拦截/u,
   )
   await assert.rejects(
     () => searchBilibili('猫', { timeoutMs: 10, fetchImpl: (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))) }),
     /超时/u,
   )
+})
+
+test('searchBilibili bootstraps anonymous buvid cookies and sends browser-like headers', async () => {
+  resetBilibiliSessionForTests()
+  const calls = []
+  const fakeFetch = async (url, init) => {
+    calls.push({ url: String(url), init })
+    if (String(url).includes('/x/frontend/finger/spi')) {
+      return {
+        ok: true, status: 200,
+        async json() { return { code: 0, data: { b_3: 'B3_ANON', b_4: 'B4_ANON' } } },
+      }
+    }
+    return {
+      ok: true, status: 200,
+      async json() { return { code: 0, data: { result: [{ bvid: 'BV1cookie', title: '饼干猫', author: 'UP', duration: '1:00', play: 9 }] } } },
+    }
+  }
+  const results = await searchBilibili('猫 饼干', { limit: 2, timeoutMs: 1000, fetchImpl: fakeFetch })
+  assert.equal(results[0].bvid, 'BV1cookie')
+  assert.equal(calls.length, 2, 'first a cookie bootstrap, then the search')
+  assert.match(calls[0].url, /\/x\/frontend\/finger\/spi$/u)
+  assert.match(calls[0].init.headers['user-agent'], /Chrome\//u)
+  assert.equal(calls[1].init.headers.referer, 'https://www.bilibili.com/')
+  assert.match(calls[1].init.headers.cookie, /buvid3=B3_ANON/u)
+  assert.match(calls[1].init.headers.cookie, /buvid4=B4_ANON/u)
+  assert.match(calls[1].init.headers['user-agent'], /Chrome\//u)
+  // A second search reuses the anonymous cookie instead of calling SPI again.
+  await searchBilibili('猫 饼干 2', { limit: 2, timeoutMs: 1000, fetchImpl: fakeFetch })
+  assert.equal(calls.filter((call) => call.url.includes('/finger/spi')).length, 1)
+})
+
+test('a Bilibili 412 is retried once with a freshly requested cookie', async () => {
+  resetBilibiliSessionForTests()
+  let spi = 0
+  let search = 0
+  const cookiesSeen = []
+  const fakeFetch = async (url, init) => {
+    if (String(url).includes('/x/frontend/finger/spi')) {
+      spi += 1
+      return { ok: true, status: 200, async json() { return { code: 0, data: { b_3: `B3_${spi}` } } } }
+    }
+    search += 1
+    cookiesSeen.push(init.headers.cookie)
+    if (search === 1) return { ok: false, status: 412, async json() { return { code: -412, message: '请求被拦截' } } }
+    return { ok: true, status: 200, async json() { return { code: 0, data: { result: [{ bvid: 'BV1retry', title: '重试成功', author: 'UP', duration: '1:00', play: 1 }] } } } }
+  }
+  const results = await searchBilibili('猫', { retryDelayMs: 0, fetchImpl: fakeFetch })
+  assert.equal(results[0].bvid, 'BV1retry')
+  assert.equal(spi, 2)
+  assert.equal(search, 2)
+  assert.match(cookiesSeen[0], /B3_1/u)
+  assert.match(cookiesSeen[1], /B3_2/u)
+})
+
+test('repeated HTTP 412 responses fail with a clear risk-control error', async () => {
+  resetBilibiliSessionForTests()
+  let search = 0
+  const fakeFetch = async (url) => {
+    if (String(url).includes('/x/frontend/finger/spi')) {
+      return { ok: true, status: 200, async json() { return { code: 0, data: { b_3: 'B3' } } } }
+    }
+    search += 1
+    return { ok: false, status: 412, async json() { return { code: -412, message: '请求被拦截' } } }
+  }
+  await assert.rejects(
+    () => searchBilibili('猫', { retryDelayMs: 0, fetchImpl: fakeFetch }),
+    /HTTP 412.*风控/u,
+  )
+  assert.equal(search, 2)
 })
 
 test('fish prompt includes the persona, fixed sleep rules and shared notebook', () => {

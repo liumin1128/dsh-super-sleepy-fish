@@ -853,7 +853,10 @@ export class FishRuntime {
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      return `B 站这次没搜动（${message}）。别一直重试啦，先翻翻照片、记事本，或者等下一次醒来再刷。`
+      const hint = /412|风控|拦截/u.test(message)
+        ? 'B 站的搜索接口这次触发了风控（412），并不代表 B 站打不开；已经自动换匿名临时 Cookie 重试过一次'
+        : 'B 站这次没搜动'
+      return `${hint}（${message}）。别一直重试啦，过一会儿再试，或者先翻翻照片、记事本、等下一次醒来再刷。`
     }
     let text = formatBilibiliResults(results)
     if (results.length > 0) {

@@ -109,7 +109,7 @@ QQ 私聊绑定的是当前 Profile 里配置的 QQBot。插件只接管老大�
 | `photoRoots` | 自动：本机照片图库的 `originals` 目录（没有则 `~/Pictures`） | 可看照片/视频的根目录数组；支持 `~/` |
 | `maxPhotoPick` | `10` | 一次最多挑几个（视频仍封顶 3 个） |
 | `maxBilibiliResults` | `5` | B 站搜索最多返回几个结果 |
-| `bilibiliSearchTimeoutMs` | `8000` | B 站公开搜索接口超时 |
+| `bilibiliSearchTimeoutMs` | `8000` | 单次 B 站公开搜索请求超时；412 会换匿名 Cookie 自动重试一次，工具总超时是它的两倍再加 5 秒 |
 | `bossAwayThresholdSeconds` | `300` | 键鼠空闲超过多少秒就算老大不在电脑前；看视频时优先按视频状态判断 |
 | `respectBossFocus` | `true` | 老大在工作或状态不明时，拦下所有主动 QQ 消息（不占主动联系额度）；关闭后只靠提示词约束 |
 | `headlessChromePath` | 空（自动查找 Chrome / Chromium / Edge / Brave） | 指定 `fish_headless_watch` 使用的无头浏览器可执行文件路径 |
@@ -156,7 +156,7 @@ QQ 私聊绑定的是当前 Profile 里配置的 QQBot。插件只接管老大�
 - **DSH 聊天记录**：`fish_read_dsh_chats` 通过 DSH 的 `sessionQuery.listSessions/readSession` 只读打开普通会话，过滤掉鱼自己的独处工作区/鱼 preset/种子/子代理/分叉会话；只提取 `source.kind = user` 的消息和之后最后一条助手文字，每条最多截取 600 字和 420 字；去掉思考块和工具调用。每次清醒最多读 1～5 条，只向历史记录写「看了几条」摘要，不写聊天正文。这些摘录会进入当次模型请求；聊天记录可能很敏感，请只在愿意让当前模型看到时使用。
 - **本机图库**：`fish_photos_pick` 只在本地随机挑路径，不带你填写的内容上网；真正「看」照片发生在 `read_image`，此时图片会进入模型输入。图库目录本身只从 `photoRoots` 读取；相机判定要读本机 `sips` 的元数据（不上网）。照片看过之后，完整本地地址会写入 `history.jsonl` 与 `notebook.md`，并随模型请求发给当前模型提供方；鱼窝通过需要 DSH 登录的 `/super-sleepy-fish/api/photo` 读取缩略图/原图，只允许 `photoRoots`、`headless/` 与 `derived-photos/` 下的 JPG / PNG / WebP / GIF / HEIC（HEIC 由本机转换后返回 JPEG）。
 - **发照片**：`fish_send_photo` 会把选中的已看过照片临时复制到 QQBot 的媒体目录（默认 `~/.dsh-qqbot/media/`，遵循 `QQBOT_DATA_DIR`），由 QQ 会话里的 `qqbot_send_file` 发送；交接完成后（或排队超时后的回合真正结束）自动删除临时副本。照片本身会经 QQ 发给老大；QQBot 的最终送达回执不由本插件直接持有。
-- **Bilibili 与网页**：`fish_bilibili_search` 把搜索关键词发给 `api.bilibili.com` 的公开搜索接口；不读取老大的 B 站账号或插件保存的 Cookie。`fish_headless_watch` 会启动一个**独立、临时的无头 Chrome**（静音、用临时 profile、不共享老大的登录状态和 Cookie），访问视频网页和视频 CDN；页面文字、视频信息和截图也会作为模型输入，临时 profile 在结束后删除。
+- **Bilibili 与网页**：`fish_bilibili_search` 把搜索关键词发给 `api.bilibili.com` 的公开搜索接口。为了降低常见的 HTTP 412 风控，它会先向 `api.bilibili.com/x/frontend/finger/spi` 获取匿名的 `buvid3` / `buvid4` 设备 Cookie，再带普通 Chrome UA 和 Referer 搜索；412 会自动作废 Cookie、换一份匿名 Cookie 重试一次。它只发送搜索关键词和匿名设备 Cookie，不读取老大的 B 站账号或浏览器 Cookie。`fish_headless_watch` 会启动一个**独立、临时的无头 Chrome**（静音、用临时 profile、不共享老大的登录状态和 Cookie），访问视频网页和视频 CDN；页面文字、视频信息和截图也会作为模型输入，临时 profile 在结束后删除。
 - **QQ**：主动联系会把草稿或照片指令注入现有 QQBot 的老大私聊会话，让大肥鱼发出去，消息和照片因此经过 QQBot 到 QQ。QQBot 的投递回执不由本插件直接持有。
 - **CUA**：鱼的继承工具白名单已移除 `cua_run_code`，插件不会申请或使用 CUA 操作电脑；它只用上面的只读感知、无头浏览器和 DSH 会话读取。
 
@@ -203,7 +203,7 @@ node --test test/*.test.mjs
 - 除相机照片外，`read_image` 看过的无头浏览器截图也会被记为照片记录并可以预览。照片地址是鱼实际调用 `read_image` 时自动记录到 `history.jsonl` 和小记末尾的；如果她只是挑出照片没看、看了图库以外的图片，或者某张照片被移走了，记录就不会有对应预览。预览只服务 `photoRoots`、`headless/` 和 `derived-photos/` 内、单个不超过 30MB 的 JPG / PNG / WebP / GIF / HEIC。
 - 发照片只在自主清醒时可用（`fish_send_photo`）；需要已绑定的 QQBot 私聊、开着的「主动找老大 / 分享」开关和老大不在 working/unknown。它和普通主动消息共用 20 分钟冷却/每日额度，一次最多 3 张；QQ 会话必须额外允许 `qqbot_send_file` 才能由转发回合完成发送。
 - `fish_check_boss_activity` 只支持 macOS；其他平台、命令失败或无法读取时返回 `unknown`，按忙碌处理，不主动发消息。当前只能自动识别 Chrome / Safari 的视频标签页；其他浏览器或其他播放器通常只当作 `working`（安全但不陪看），已知视频播放器应用可识别为 `watching_video`。
-- B 站搜索使用公开接口，接口限流、网络状况和搜索结果由 B 站决定。无头看视频需要本机 Chrome / Chromium，页面可能需要登录或遇到风控，这时只返回页面截图/文字；不会替老大登录，也不使用老大的 Cookie。
+- B 站搜索使用公开接口，接口限流、网络状况和搜索结果由 B 站决定。搜索前会获取匿名 buvid Cookie 并在 412 时自动重试一次，但 IP/请求频率风控仍可能让搜索暂时失败；**这不是 B 站打不开**（视频页面和搜索页实测都能访问），稍后再试或先看无头浏览器页面即可。无头看视频需要本机 Chrome / Chromium，页面可能需要登录或遇到风控，这时只返回页面截图/文字；不会替老大登录，也不使用老大的 Cookie。
 - DSH 聊天记录活动依赖 `sessionQuery` 服务；服务不可用时工具会说明并仍按「看完就困」处理。它最多读取 18 个最新的普通会话来凑最近 1～5 条消息，很旧的会话可能不会出现在这次摘录里。
 - 活动开关对鱼自己的工具立即生效（例如关闭「看视频」后下一次调用会被拒绝）；「其它小探索」是继承工具白名单，设置后在下一次醒来/新会话才会真正移除。设置页写明了这一点。
 - 精力值改为 0 时，正在进行的自主清醒会被「精力耗尽」打断并去睡；在聊天的回复途中会等这一轮回复完再睡。把精力从 0 调高时，如果她正因 0 精力而延长休息，会立刻醒来（固定睡眠时段除外）。
